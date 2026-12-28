@@ -1,8 +1,8 @@
 local L = LibStub("AceLocale-3.0"):NewLocale("CursorGlow", "ruRU")
 
 if not L then return end
---Translator ZamestoTV
--- General Settings
+
+
 L["General"] = "Общие"
 L["General Settings"] = "Общие настройки"
 L["Enable Global Profile"] = "Включить глобальный профиль"
