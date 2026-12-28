@@ -1,6 +1,6 @@
 -- CursorGlow
 -- Made by Sharpedge_Gaming
--- v8.0 Midnight/Forever
+-- v8.6 Midnight/Forever
 
 local LibStub = LibStub or _G.LibStub
 local AceAddon        = LibStub:GetLibrary("AceAddon-3.0")
@@ -24,7 +24,22 @@ local min, max, floor = math.min, math.max, math.floor
 local random = math.random
 local TWO_PI = math.pi * 2
 local DEG_TO_RAD = math.pi / 180
-local GetCursorPosition, GetTime, GetFramerate = GetCursorPosition, GetTime, GetFramerate
+local GetTime, GetFramerate = GetTime, GetFramerate
+
+-- The settings window's live preview can move the glow along its own path.
+-- Everything that reads the cursor here goes through this, so the glow, tails,
+-- clicks and Shake to Find all follow the preview while it runs.
+local function GetCursorPosition()
+    local preview = CursorGlow.PreviewCursor
+    if preview then
+        local x, y = preview()
+        if x then
+            local s = UIParent:GetEffectiveScale()
+            return x * s, y * s
+        end
+    end
+    return _G.GetCursorPosition()
+end
 local UIParent = UIParent
 
 -- Constants
@@ -867,16 +882,164 @@ end
 
 local function ApplyMainTexture()
     local p = CursorGlow.db.profile
-    currentTexturePath = textureOptions[p.texture] or textureOptions[DEFAULT_TEXTURE]
+    -- "None" turns off the glow texture and the tail. The texture object still holds
+    -- the default star behind the scenes so Shake to Find has something to enlarge.
+    -- None is handled here instead of using an empty file path, which WoW can draw
+    -- as a solid green "missing texture" box.
+    -- Themes can swap the texture, but never turn the glow back on when it's set to None
+    local key = p.texture
+    if key ~= "none" and CursorGlow.TextureOverride then
+        key = CursorGlow:TextureOverride() or key
+    end
+    CursorGlow.noTexture = (key == "none")
+    currentTexturePath = (not CursorGlow.noTexture and textureOptions[key]) or textureOptions[DEFAULT_TEXTURE]
+    CursorGlow.mainTexturePath = currentTexturePath
     texture:SetTexture(currentTexturePath)
     for _, t in pairs(tailPool) do
         t:SetTexture(currentTexturePath)
+    end
+    if CursorGlow.noTexture then
+        texture:Hide()
+        ResetTails()
     end
 end
 
 local function ResetRotation()
     CursorGlow.rotationAngle = 0
     texture:SetRotation(0)
+end
+
+-- Cursor Outline Glow
+-- A soft glow shaped like the default gauntlet cursor, drawn just behind the real
+-- cursor. WoW draws the cursor itself and addons can't add effects to it, so this
+-- glow texture follows the cursor every frame instead. It has its own small update
+-- loop so it stays locked to the cursor even when Low CPU Mode slows other effects.
+--
+-- The real cursor is drawn by the graphics card faster than WoW can redraw the UI,
+-- so while the mouse moves, the glow always trails slightly behind. By default the
+-- glow hides instantly when the cursor moves and fades back in once it stops, so
+-- the two are never seen apart.
+--
+-- Everything lives inside a do block so it only uses two of Lua's 200 top level
+-- local slots, which this file is close to.
+
+local outlineState = { liveColor = { 1, 1, 1 } }  -- liveColor is written by the main OnUpdate
+local RefreshOutline
+
+do
+    local OUTLINE_TEXTURE = "Interface\\AddOns\\CursorGlow\\Textures\\CursorOutlineGlow.png"
+    local CURSOR_SIZE_BY_CVAR = { [0] = 32, [1] = 48, [2] = 64, [3] = 96, [4] = 128 }
+    local liveColor = outlineState.liveColor
+    local pixelSize = 32
+    local fade = 0
+    local lastX, lastY
+
+    local outlineFrame = CreateFrame("Frame", nil, frame)
+    outlineFrame:Hide()
+
+    local outlineTex = outlineFrame:CreateTexture(nil, "OVERLAY")
+    outlineTex:SetTexture(OUTLINE_TEXTURE)
+    outlineTex:SetBlendMode("ADD")
+
+    -- Reads the game's Cursor Size setting. When WoW's cursor size is on Auto it
+    -- doesn't report the size, and testing showed Auto draws the standard 32 pixel
+    -- cursor (confirmed at 1440p), so that's the fallback.
+    local function GetGameCursorPixelSize()
+        local ok, value = pcall(GetCVar, "cursorSizePreferred")
+        local pref = ok and tonumber(value) or -1
+        return CURSOR_SIZE_BY_CVAR[pref] or 32
+    end
+
+    local function RefreshSize()
+        local p = CursorGlow.db and CursorGlow.db.profile
+        if not p then return end
+        local manual = tonumber(p.outlineCursorSize) or 0
+        pixelSize = (manual > 0) and manual or GetGameCursorPixelSize()
+    end
+
+    local function OnUpdate(_, elapsed)
+        local p = CursorGlow.db.profile
+        local scale = UIParent:GetEffectiveScale()
+        local rawX, rawY = GetCursorPosition()
+        local _, physH = GetPhysicalScreenSize()
+        if not physH or physH <= 0 then physH = 1080 end
+
+        -- The UI is 768 units tall at scale 1, so this converts screen pixels to UI units
+        local unitsPerPixel = 768 / (physH * scale)
+        local cursorSize = pixelSize * unitsPerPixel
+        local x = rawX / scale + (p.outlineOffsetX or 0) * unitsPerPixel
+        local y = rawY / scale - (p.outlineOffsetY or 0) * unitsPerPixel
+
+        -- The cursor image hangs down and right from the click point, so the glow is
+        -- centered on the middle of the cursor image
+        local glowSize = cursorSize * 2 * (p.outlineSpread or 1)
+        outlineTex:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x + cursorSize / 2, y - cursorSize / 2)
+        outlineTex:SetSize(glowSize, glowSize)
+
+        -- How far the cursor moved this frame, in screen pixels
+        local cx, cy = rawX / scale, rawY / scale
+        local movedPixels = 0
+        if lastX then
+            local dx, dy = cx - lastX, cy - lastY
+            movedPixels = sqrt(dx * dx + dy * dy) / unitsPerPixel
+        end
+        lastX, lastY = cx, cy
+
+        if p.outlineShowWhileMoving then
+            fade = 1
+        elseif movedPixels > 1 then
+            fade = 0  -- hide instantly so the trailing gap is never visible
+        else
+            local fadeIn = tonumber(p.outlineFadeIn) or 0.3
+            if fadeIn <= 0 then
+                fade = 1
+            else
+                fade = min(1, fade + (elapsed or 0) / fadeIn)
+            end
+        end
+
+        if fade <= 0 then
+            if outlineTex:IsShown() then outlineTex:Hide() end
+            return
+        end
+        if not outlineTex:IsShown() then outlineTex:Show() end
+
+        local r, g, b
+        if p.outlineMatchMain then
+            r, g, b = liveColor[1], liveColor[2], liveColor[3]
+        else
+            r, g, b = ResolveColor(UnpackColor(p.outlineColor, 0.3, 0.85, 1))
+        end
+        outlineTex:SetVertexColor(r, g, b, 1)
+
+        local alpha = (p.outlineIntensity or 0.9) * fade
+        if p.outlinePulse then
+            alpha = alpha * (0.7 + 0.3 * sin(GetTime() * (p.outlinePulseSpeed or 1) * TWO_PI))
+        end
+        outlineTex:SetAlpha(alpha)
+    end
+    outlineFrame:SetScript("OnUpdate", OnUpdate)
+
+    RefreshOutline = function()
+        local p = CursorGlow.db and CursorGlow.db.profile
+        if not p then return end
+        RefreshSize()
+        liveColor[1], liveColor[2], liveColor[3] = mainR, mainG, mainB
+        local show = (p.outlineEnabled and not glowPassive) and true or false
+        if show and not outlineFrame:IsShown() then
+            -- Fresh start: no stale position, and fade in from nothing
+            lastX, lastY = nil, nil
+            fade = 0
+        end
+        outlineFrame:SetShown(show)
+    end
+
+    -- Keep the size right if the player changes resolution, UI scale, or cursor size
+    local events = CreateFrame("Frame")
+    events:RegisterEvent("CVAR_UPDATE")
+    events:RegisterEvent("UI_SCALE_CHANGED")
+    events:RegisterEvent("DISPLAY_SIZE_CHANGED")
+    events:SetScript("OnEvent", RefreshSize)
 end
 
 -- Visibility
@@ -888,7 +1051,10 @@ local function UpdateAddonVisibility()
     local mode = p.operationMode
 
     local active
-    if CursorGlow._tempDisabled or mode == "disabled" then
+    if CursorGlow.previewForce then
+        -- The settings window is open: always show the glow so the preview works
+        active = true
+    elseif CursorGlow._tempDisabled or mode == "disabled" then
         active = false
     elseif mode == "enabledInCombat" then
         active = inCombat
@@ -923,6 +1089,7 @@ local function UpdateAddonVisibility()
         ClearIdleSparkles(true)
         ResetTails()
     end
+    RefreshOutline()
 end
 
 -- Low CPU and FPS watcher
@@ -1099,6 +1266,10 @@ local function OpenMainOptions()
 end
 
 function CursorGlow:OpenSettings()
+    if self.ToggleSettings then
+        self:ToggleSettings()
+        return
+    end
     OpenCursorGlowSettings()
 end
 
@@ -1109,16 +1280,17 @@ local minimapButton = LDB:NewDataObject(ADDON_NAME, {
     text = ADDON_NAME,
     icon = 1362657,
     OnClick = function(_, button)
-        if button == "LeftButton" then
+        if CursorGlow.ToggleSettings then
+            CursorGlow:ToggleSettings()
+        elseif button == "LeftButton" then
             OpenMainOptions()
-        elseif button == "RightButton" then
+        else
             OpenCursorGlowSettings()
         end
     end,
     OnTooltipShow = function(tooltip)
         tooltip:AddLine("|cff00ff00CursorGlow|r")
-        tooltip:AddLine("|cffffff00Left Click:|r Open Options", 1, 1, 1)
-        tooltip:AddLine("|cffffff00Right Click:|r Open CursorGlow Settings", 1, 1, 1)
+        tooltip:AddLine("|cffffff00Click:|r Open or close settings", 1, 1, 1)
     end,
 })
 
@@ -1201,6 +1373,20 @@ local profileDefaults = {
         colorCycleSpeed = 0.25,
         colorCycleTail = true,
 
+        -- Cursor outline glow
+        outlineEnabled = false,
+        outlineColor = { 0.3, 0.85, 1 },
+        outlineMatchMain = false,
+        outlineIntensity = 0.9,
+        outlineSpread = 1,
+        outlineCursorSize = 0,
+        outlineOffsetX = 0,
+        outlineOffsetY = 0,
+        outlinePulse = false,
+        outlinePulseSpeed = 1,
+        outlineShowWhileMoving = false,
+        outlineFadeIn = 0.3,
+
         -- Stationary sparkles
         stationarySparkleEnabled = false,
         stationarySparkleInterval = 0.15,
@@ -1253,6 +1439,12 @@ function CursorGlow:ApplySettings()
 
     UpdateAddonVisibility()
     UpdateFPSWatcher()
+    if self.WackyRefresh then
+        self:WackyRefresh()
+    end
+    for _, fn in ipairs(self.refreshHooks) do
+        fn(self)
+    end
 
     if icon:IsRegistered(ADDON_NAME) then
         icon:Refresh(ADDON_NAME, p.minimap)
@@ -1294,6 +1486,7 @@ local function RippleOff() return not P().rippleEnabled end
 local function ElasticOff() return not P().elasticEnabled end
 local function CycleOff() return not P().colorCycleEnabled end
 local function ShakeOff() return not P().shakeEnabled end
+local function OutlineOff() return not P().outlineEnabled end
 
 -- Setter that stores the value under the option key, then runs a refresh
 local function Setter(after)
@@ -1367,12 +1560,12 @@ local options = {
                     order = 5, min = 5, max = 300, step = 1,
                 },
                 hideWhileMouselooking = {
-                    type = "toggle", name = "Hide While Mouselooking", order = 5.1,
-                    desc = "Hide the glow while you hold a mouse button to turn the camera, since the game hides your cursor then too.",
+                    type = "toggle", name = "Hide While Turning the Camera", order = 5.1,
+                    desc = "Hide the glow while you hold the left or right mouse button to turn the camera, since the game hides your cursor then too.",
                 },
                 mouselookFadeTime = {
-                    type = "range", name = "Mouselook Fade Time (s)", order = 5.2, min = 0, max = 1, step = 0.05,
-                    desc = "How long the glow takes to fade out when mouselook starts. Set to 0 to hide instantly. It always comes back instantly.",
+                    type = "range", name = "Camera Turn Fade Time (s)", order = 5.2, min = 0, max = 1, step = 0.05,
+                    desc = "How long the glow takes to fade out when you start turning the camera. Set to 0 to hide instantly. It always comes back instantly.",
                     disabled = function() return not P().hideWhileMouselooking end,
                 },
                 spacerGeneral1 = { type = "description", name = " ", order = 6 },
@@ -1454,7 +1647,17 @@ local options = {
             type = "group", name = L["Appearance"], order = 21, inline = true,
             args = {
                 texture = {
-                    type = "select", name = L["Texture"], desc = L["Select the texture for the cursor glow"], order = 1, values = textureValues,
+                    type = "select", name = L["Texture"], desc = "Select the texture for the cursor glow. Choose None to turn off the glow and tail, for example if you only want the outline glow or other effects.", order = 1,
+                    values = function()
+                        local v = { none = "None" }
+                        for key, name in pairs(textureValues) do v[key] = name end
+                        return v
+                    end,
+                    sorting = function()
+                        local order = { "none" }
+                        for _, key in ipairs(orderedKeys) do order[#order + 1] = key end
+                        return order
+                    end,
                     set = Setter(ApplyMainTexture),
                 },
                 color = {
@@ -1561,6 +1764,84 @@ local options = {
                     type = "toggle", name = "Apply to Tail", order = 5,
                     desc = "The tail uses the cycling color too. Tail styles with their own colors (Rainbow, Fire, Electric) are not affected.",
                     disabled = CycleOff,
+                },
+            },
+        },
+
+        outlineHeader = { type = "header", name = "Cursor Outline Glow", order = 21.5 },
+        outline = {
+            type = "group", name = "Cursor Outline Glow", order = 21.6, inline = true,
+            args = {
+                outlineEnabled = {
+                    type = "toggle", name = "Enable Cursor Outline Glow", order = 1, width = "full",
+                    desc = "Adds a soft glow that traces the shape of the default gauntlet cursor.",
+                    set = Setter(RefreshOutline),
+                },
+                outlineColor = {
+                    type = "color", name = "Outline Color", order = 2,
+                    get = ColorGetter, set = ColorSetter(),
+                    disabled = function() return OutlineOff() or P().outlineMatchMain end,
+                },
+                outlineClassColor = {
+                    type = "execute", name = "Use Class Color", order = 2.1,
+                    func = function()
+                        P().outlineColor = GetDefaultClassColor()
+                        P().outlineMatchMain = false
+                    end,
+                    disabled = OutlineOff,
+                },
+                outlineMatchMain = {
+                    type = "toggle", name = "Match Main Glow Color", order = 3,
+                    desc = "Use the same color as your main cursor glow, including Color Cycling.",
+                    disabled = OutlineOff,
+                },
+                outlineIntensity = {
+                    type = "range", name = "Intensity", order = 4, min = 0.1, max = 1, step = 0.05,
+                    desc = "How bright the outline glow is.",
+                    disabled = OutlineOff,
+                },
+                outlineSpread = {
+                    type = "range", name = "Glow Size", order = 5, min = 0.6, max = 2, step = 0.05,
+                    desc = "How far the glow spreads out around the cursor.",
+                    disabled = OutlineOff,
+                },
+                outlineCursorSize = {
+                    type = "select", name = "Cursor Size", order = 6,
+                    desc = "Match this to the Cursor Size in WoW's game settings so the glow lines up with your cursor. Auto reads the game setting.",
+                    values = { [0] = "Auto", [32] = "32 (Small)", [48] = "48 (Medium)", [64] = "64 (Large)", [96] = "96 (Extra Large)", [128] = "128 (Huge)" },
+                    sorting = { 0, 32, 48, 64, 96, 128 },
+                    set = Setter(RefreshOutline),
+                    disabled = OutlineOff,
+                },
+                outlineOffsetX = {
+                    type = "range", name = "Fine Tune Left/Right", order = 7, min = -12, max = 12, step = 1,
+                    desc = "Nudge the glow left or right if it doesn't line up perfectly with your cursor.",
+                    disabled = OutlineOff,
+                },
+                outlineOffsetY = {
+                    type = "range", name = "Fine Tune Up/Down", order = 8, min = -12, max = 12, step = 1,
+                    desc = "Nudge the glow up or down if it doesn't line up perfectly with your cursor.",
+                    disabled = OutlineOff,
+                },
+                outlinePulse = {
+                    type = "toggle", name = "Pulse", order = 9,
+                    desc = "Make the outline glow gently breathe.",
+                    disabled = OutlineOff,
+                },
+                outlinePulseSpeed = {
+                    type = "range", name = "Pulse Speed", order = 10, min = 0.2, max = 3, step = 0.1,
+                    desc = "Pulses per second.",
+                    disabled = function() return OutlineOff() or not P().outlinePulse end,
+                },
+                outlineFadeIn = {
+                    type = "range", name = "Fade In Time (s)", order = 11, min = 0, max = 1.5, step = 0.05,
+                    desc = "How long the outline takes to fade back in after the cursor stops. It always hides instantly when the cursor moves.",
+                    disabled = function() return OutlineOff() or P().outlineShowWhileMoving end,
+                },
+                outlineShowWhileMoving = {
+                    type = "toggle", name = "Show While Moving", order = 12,
+                    desc = "Keep the outline visible while the cursor moves. WoW draws the real cursor faster than addons can follow it, so the glow will trail slightly behind while moving.",
+                    disabled = OutlineOff,
                 },
             },
         },
@@ -1806,9 +2087,40 @@ local options = {
     },
 }
 
+-- Shared with CursorGlow_Wacky.lua, which loads after this file and before OnInitialize.
+-- Stored on the addon object instead of new locals because this file is near Lua's
+-- 200 top level local limit.
+CursorGlow.shared = {
+    frame          = frame,
+    texture        = texture,
+    textureOptions = textureOptions,
+    textureValues  = textureValues,
+    orderedKeys    = orderedKeys,
+    defaults       = profileDefaults,
+    ResolveColor   = ResolveColor,
+    UnpackColor    = UnpackColor,
+    HSVtoRGB       = HSVtoRGB,
+    Clamp          = Clamp,
+    IsLowCPU       = IsLowCPU,
+    ApplyMainTexture = function() if CursorGlow.db then ApplyMainTexture() end end,
+    options        = options,
+    UpdateAddonVisibility = function() if CursorGlow.db then UpdateAddonVisibility() end end,
+    TriggerExplosion = function() TriggerExplosion() end,
+    TriggerRipple  = function(button) TriggerRipple(button) end,
+    icon           = icon,
+}
+
+-- Extra modules (Engine, Celebrations, Themes, Games) add settings pages here,
+-- plus hooks that run after settings change and once after initialization
+CursorGlow.extraOptionPages = CursorGlow.extraOptionPages or {}
+CursorGlow.refreshHooks     = CursorGlow.refreshHooks or {}
+CursorGlow.initHooks        = CursorGlow.initHooks or {}
+
 -- Initialization
 
 function CursorGlow:OnInitialize()
+    -- A brand new player gets the welcome screen instead of What's New
+    self.freshInstall = (CursorGlowDB == nil)
     self.db       = AceDB:New("CursorGlowDB", profileDefaults, true)
     self.dbChar   = AceDB:New("CursorGlowCharDB", charDefaults, true)
     self.dbGlobal = AceDB:New("CursorGlowGlobalDB", globalDefaults, true)
@@ -1827,16 +2139,36 @@ function CursorGlow:OnInitialize()
     end
     icon:Register(ADDON_NAME, minimapButton, self.db.profile.minimap)
 
-    AceConfig:RegisterOptionsTable(ADDON_NAME, options)
-    AceConfigDialog:SetDefaultSize(ADDON_NAME, 900, 800)
+    -- Every setting lives in CursorGlow's own window (CursorGlow_Settings.lua).
+    -- Blizzard's AddOns list gets a single button that opens it.
+    AceConfig:RegisterOptionsTable(ADDON_NAME, {
+        name = ADDON_NAME,
+        type = "group",
+        args = {
+            info = {
+                type = "description", order = 1, fontSize = "medium",
+                name = "CursorGlow has its own settings window with a live preview.\n\nOpen it here, with the minimap button, or by typing /cursorglow.\n",
+            },
+            open = {
+                type = "execute", name = "Open CursorGlow", width = "double", order = 2,
+                func = function()
+                    if SettingsPanel and SettingsPanel:IsShown() and not InCombatLockdown() then
+                        pcall(HideUIPanel, SettingsPanel)
+                    end
+                    if CursorGlow.ToggleSettings then CursorGlow:ToggleSettings(true) end
+                end,
+            },
+        },
+    })
     local _, categoryID = AceConfigDialog:AddToBlizOptions(ADDON_NAME, ADDON_NAME)
     if categoryID ~= nil then
         self._settingsCategoryID = categoryID
     end
 
-    local profilesOptions = AceDBOptions:GetOptionsTable(self.db)
-    AceConfig:RegisterOptionsTable("CursorGlow Profiles", profilesOptions)
-    AceConfigDialog:AddToBlizOptions("CursorGlow Profiles", "Profiles", ADDON_NAME)
+    if self.InitWackyOptions then
+        self:InitWackyOptions()
+    end
+    table.sort(self.extraOptionPages, function(a, b) return a.order < b.order end)
 
     self.db.RegisterCallback(self, "OnProfileChanged", "OnProfileChanged")
     self.db.RegisterCallback(self, "OnProfileCopied",  "OnProfileChanged")
@@ -1846,9 +2178,59 @@ function CursorGlow:OnInitialize()
 
     inCombat = UnitAffectingCombat("player") and true or false
     self:ApplySettings()
+
+    for _, fn in ipairs(self.initHooks) do
+        fn(self)
+    end
 end
 
 -- Events
+
+-- Left button camera drag detection
+-- Holding the right button is "mouselook", which WoW reports through IsMouselooking.
+-- Holding the left button over the world also hides the cursor and turns the camera,
+-- but WoW doesn't report it, so it's tracked here from the mouse events: a button
+-- held down over the 3D world (not over UI) for a moment counts as a camera drag.
+local cameraDrag = { pressedAt = nil, HOLD_DELAY = 0.15 }
+
+function cameraDrag.IsOverWorld()
+    local focus
+    if GetMouseFoci then
+        local foci = GetMouseFoci()
+        focus = foci and foci[1]
+    elseif GetMouseFocus then
+        focus = GetMouseFocus()
+    end
+    return focus == nil or focus == WorldFrame
+end
+
+function cameraDrag.OnMouseDown(button)
+    if (button == "LeftButton" or button == "RightButton") and cameraDrag.IsOverWorld() then
+        cameraDrag.pressedAt = GetTime()
+    end
+end
+
+function cameraDrag.AnyButtonHeld()
+    if not IsMouseButtonDown then return false end
+    return IsMouseButtonDown("LeftButton") or IsMouseButtonDown("RightButton")
+end
+
+function cameraDrag.OnMouseUp()
+    if not cameraDrag.AnyButtonHeld() then
+        cameraDrag.pressedAt = nil
+    end
+end
+
+function cameraDrag.IsActive()
+    local pressedAt = cameraDrag.pressedAt
+    if not pressedAt then return false end
+    -- Safety net in case a button release was missed
+    if not cameraDrag.AnyButtonHeld() then
+        cameraDrag.pressedAt = nil
+        return false
+    end
+    return (GetTime() - pressedAt) >= cameraDrag.HOLD_DELAY
+end
 
 local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
@@ -1856,14 +2238,18 @@ eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 eventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 eventFrame:RegisterEvent("GLOBAL_MOUSE_DOWN")
+eventFrame:RegisterEvent("GLOBAL_MOUSE_UP")
 eventFrame:SetScript("OnEvent", function(_, event, arg1)
     if not CursorGlow.db then return end
 
     if event == "GLOBAL_MOUSE_DOWN" then
+        cameraDrag.OnMouseDown(arg1)
         if arg1 == "LeftButton" then
             TriggerExplosion()
         end
         TriggerRipple(arg1)
+    elseif event == "GLOBAL_MOUSE_UP" then
+        cameraDrag.OnMouseUp()
     elseif event == "PLAYER_REGEN_DISABLED" then
         inCombat = true
         UpdateAddonVisibility()
@@ -1928,7 +2314,8 @@ end
 
 -- Returns true while mouselook is hiding the glow. Fades out, then comes back instantly with fresh state.
 local function HandleMouselook(p, elapsed)
-    if p.hideWhileMouselooking and IsMouselooking and IsMouselooking() then
+    local turning = (IsMouselooking and IsMouselooking()) or cameraDrag.IsActive()
+    if p.hideWhileMouselooking and turning then
         if not wasMouselooking then
             wasMouselooking = true
             ClearIdleSparkles(true)
@@ -2014,6 +2401,11 @@ local function UpdateElastic(p, x, y, elapsed)
 end
 
 local function DrawMainTexture(p, gx, gy, size, opacity, shakeE, now, scale, elapsed)
+    -- With texture set to None, only Shake to Find shows the glow
+    if CursorGlow.noTexture and shakeE <= 0 then
+        if texture:IsShown() then texture:Hide() end
+        return
+    end
     local bounceY = 0
     if p.bounceEnabled then
         bounceY = sin(now * (p.bounceSpeed or 2) * TWO_PI) * (p.bounceAmplitude or 12) / scale
@@ -2043,13 +2435,13 @@ local function UpdateTails(p, tx, ty, tailMoving, tailSize, opacity, now, cr, cg
         tailStillTime = tailStillTime + elapsed
     end
 
-    if not (p.enableTail and numTailsActive > 0) then
+    if CursorGlow.noTexture or not (p.enableTail and numTailsActive > 0) then
         if tailsDrawn then ResetTails() end
         return
     end
 
     ctxNow, ctxOp = now, opacity
-    if p.colorCycleEnabled and p.colorCycleTail then
+    if (p.colorCycleEnabled and p.colorCycleTail) or CursorGlow.colorOverridden then
         ctxR, ctxG, ctxB = cr, cg, cb
     else
         ctxR, ctxG, ctxB = mainR, mainG, mainB
@@ -2110,7 +2502,10 @@ local function OnUpdate(_, elapsed)
     end
     if elapsed <= 0 then elapsed = 0.0001 end
 
-    if HandleMouselook(p, elapsed) then return end
+    if HandleMouselook(p, elapsed) then
+        if CursorGlow.WackyPause then CursorGlow:WackyPause() end
+        return
+    end
 
     local scale = UIParent:GetEffectiveScale()
     local rawX, rawY = GetCursorPosition()
@@ -2128,6 +2523,12 @@ local function OnUpdate(_, elapsed)
 
     local now = GetTime()
 
+    -- Drunk Cursor and other position effects only move what is drawn,
+    -- movement detection above still uses the real cursor
+    if CursorGlow.ModifyPosition then
+        x, y = CursorGlow:ModifyPosition(x, y, elapsed, now)
+    end
+
     -- Shake to Find
     local shakeE = 0
     if p.shakeEnabled then
@@ -2139,6 +2540,7 @@ local function OnUpdate(_, elapsed)
 
     if glowPassive then
         DrawPassiveShake(p, x, y, shakeE)
+        if CursorGlow.WackyPause then CursorGlow:WackyPause() end
         return
     end
 
@@ -2164,6 +2566,11 @@ local function OnUpdate(_, elapsed)
         ClearIdleSparkles()
     else
         stillTime = stillTime + elapsed
+        if CursorGlow.previewSkipIdle then
+            -- Preview's Go Idle: jump past the idle delays (ZZZ, Doodles, Black Hole)
+            CursorGlow.previewSkipIdle = nil
+            stillTime = max(stillTime, 400)
+        end
         if p.pulseEnabled and stillTime >= 0.5 then
             pulseTime = pulseTime + elapsed
             local pMin, pMax = p.pulseMinSize or 50, p.pulseMaxSize or 100
@@ -2183,6 +2590,19 @@ local function OnUpdate(_, elapsed)
     end
 
     local cr, cg, cb = ComputeCycleColor(p, now)
+    if CursorGlow.ColorOverride then
+        local orr, og, ob = CursorGlow:ColorOverride(now, cr, cg, cb)
+        if orr then
+            cr, cg, cb = ResolveColor(orr, og, ob)
+            texture:SetVertexColor(cr, cg, cb, 1)
+            CursorGlow.colorOverridden = true
+        elseif CursorGlow.colorOverridden then
+            CursorGlow.colorOverridden = false
+            texture:SetVertexColor(cr, cg, cb, 1)
+        end
+    end
+    local live = outlineState.liveColor
+    live[1], live[2], live[3] = cr, cg, cb
     local gx, gy, settling = UpdateElastic(p, x, y, elapsed)
 
     local showWhenStill = p.operationMode == "enabledAlwaysOnCursor"
@@ -2199,6 +2619,11 @@ local function OnUpdate(_, elapsed)
     end
 
     UpdateIdleExtras(p, moving, x, y, scale, now, elapsed)
+
+    if CursorGlow.WackyUpdate then
+        CursorGlow:WackyUpdate(p, x, y, gx, gy, size, moving, stillTime, elapsed, now,
+            cr, cg, cb, opacity, texture:IsShown())
+    end
 end
 
 frame:SetScript("OnUpdate", OnUpdate)

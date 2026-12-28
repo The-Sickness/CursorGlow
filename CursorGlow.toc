@@ -1,10 +1,13 @@
-## Interface: 110207, 120000
+## Interface: 120105, 16001
 ## Title: CursorGlow
 ## Notes: Makes it easy to keep track of where your cursor is located.
 ## Author: SharpeEdge-Gaming
-## Version: 6.8
+## Version: 8.6
 ## DefaultState: enabled
 ## IconTexture: 237545
+## AddonCompartmentFunc: CursorGlow_OnAddonCompartmentClick
+## AddonCompartmentFuncOnEnter: CursorGlow_OnAddonCompartmentEnter
+## AddonCompartmentFuncOnLeave: CursorGlow_OnAddonCompartmentLeave
 ## SavedVariables: CursorGlowDB, CursorGlowGlobalDB
 ## SavedVariablesPerCharacter: CursorGlowCharDB
 
@@ -44,5 +47,11 @@ Locale/ukUA.lua
 Locale/ruRU.lua
 
 CursorGlow.lua
-
+CursorGlow_Wacky.lua
+CursorGlow_Engine.lua
+CursorGlow_Cursor.lua
+CursorGlow_Celebrations.lua
+CursorGlow_Themes.lua
+CursorGlow_Games.lua
+CursorGlow_Settings.lua
 
