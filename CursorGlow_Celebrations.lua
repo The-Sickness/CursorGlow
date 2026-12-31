@@ -1,6 +1,6 @@
 -- CursorGlow Celebrations
 -- Made by Sharpedge_Gaming
--- v8.6 Midnight/Forever
+-- v8.8 Midnight/Forever
 --
 -- Achievement Fireworks, Epic Loot Sparkle, Ready Check Pulse, Dance Party and
 -- Drunk Cursor. Everything here is driven by game events and draws on the engine
@@ -149,6 +149,7 @@ end
 E.AddTicker(function(dt, now)
     local n = #pendingRockets
     if n == 0 then return false end
+    if not E.Allowed() then wipe(pendingRockets) return false end
     for i = n, 1, -1 do
         local r = pendingRockets[i]
         if now >= r.t then
@@ -282,7 +283,7 @@ end
 E.AddTicker(function(dt, now)
     if not rc.active then return false end
     local p = E.P()
-    if not p or not p.rcEnabled or now >= rc.ends then
+    if not p or not p.rcEnabled or not E.Allowed() or now >= rc.ends then
         rc.active = false
         return false
     end

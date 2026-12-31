@@ -1,13 +1,13 @@
 -- CursorGlow Custom Cursor
 -- Made by Sharpedge_Gaming
--- v8.6 Midnight/Forever
+-- v8.8 Midnight/Forever
 --
 -- Replaces the game's glove with CursorGlow's own cursor icons.
 --
 -- How it works, because WoW has no API for changing the cursor art:
 --   1. The game is switched to its software cursor (HardwareCursor = 0), the only
 --      kind an addon can hide. The player's original setting is saved in the
---      account wide SavedVariables first, so it is restored even after a crash.
+--      account database until the client confirms it has been restored.
 --   2. The glove is hidden with SetCursor every frame, and an icon is drawn at the
 --      mouse position, lined up so the icon's tip is exactly where you click.
 --   3. WoW won't let SetCursor work over the 3D world, so a click-through layer sits
@@ -55,6 +55,15 @@ local POINTERS = {
 local POINTER_ORDER = { "class", "gauntlet", "arcane", "undead", "holy", "rogue", "druid",
     "frost", "phoenix", "fel", "scepter", "wildwood", "void", "classic", "none" }
 local GAUNTLET_KEYS = { gauntlet = true, arcane = true, undead = true, holy = true, rogue = true, druid = true }
+
+local rings = CursorGlow.collections
+for i = 2, #rings.order do
+    local name = rings.order[i]
+    local key = "ring_" .. name
+    POINTERS[key] = { name = name, ring = name, x = .5, y = .5,
+        image = "Interface\\AddOns\\CursorGlow\\Collections\\" .. name .. ".tga" }
+    table.insert(POINTER_ORDER, #POINTER_ORDER - 1, key)
+end
 
 -- "None (Effects Only)": the glove is hidden and nothing is drawn in its place,
 -- so your glow and effects are your cursor. The click point is the center of
@@ -251,7 +260,7 @@ local function BuildWorldLayer()
 end
 
 ---------------------------------------------------------------------------
--- Hardware cursor setting, with crash safe restore
+-- Hardware cursor setting, with verified restoration
 ---------------------------------------------------------------------------
 
 local function GlobalDB()
@@ -259,36 +268,45 @@ local function GlobalDB()
 end
 
 local function GetHardwareCVar()
-    if C_CVar and C_CVar.GetCVar then return C_CVar.GetCVar("HardwareCursor") end
-    return GetCVar and GetCVar("HardwareCursor")
+    local read = (C_CVar and C_CVar.GetCVar) or GetCVar
+    if not read then return nil end
+    local ok, v = pcall(read, "HardwareCursor")
+    if ok then return v end
 end
 
 local function SetHardwareCVar(v)
-    if C_CVar and C_CVar.SetCVar then return pcall(C_CVar.SetCVar, "HardwareCursor", v) end
-    if SetCVar then return pcall(SetCVar, "HardwareCursor", v) end
-    return false
+    local set = (C_CVar and C_CVar.SetCVar) or SetCVar
+    if set then pcall(set, "HardwareCursor", v) end
+end
+
+local function CursorFlag(v)
+    if v == "0" or v == "false" or v == false or v == 0 then return 0 end
+    if v == "1" or v == "true" or v == true or v == 1 then return 1 end
 end
 
 local function UsingSoftwareCursor()
-    local v = GetHardwareCVar()
-    return v == "0" or v == "false"
+    return CursorFlag(GetHardwareCVar()) == 0
 end
 
--- Puts the player's own setting back. Safe to call any time.
+-- Keep the original value until the game confirms it, even across reloads.
 local function RestoreHardwareCursor()
     local g = GlobalDB()
-    if g and g.cursorSavedHardware ~= nil then
-        SetHardwareCVar(g.cursorSavedHardware)
-        g.cursorSavedHardware = nil
+    if not g or g.cursorSavedHardware == nil then return true end
+    local wanted = CursorFlag(g.cursorSavedHardware)
+    if not wanted then return false end
+    if CursorFlag(GetHardwareCVar()) ~= wanted then
+        SetHardwareCVar(tostring(wanted))
+        if CursorFlag(GetHardwareCVar()) ~= wanted then return false end
     end
+    g.cursorSavedHardware = nil
+    return true
 end
 
 local function UseSoftwareCursor()
     if UsingSoftwareCursor() then return true end
     local g = GlobalDB()
     local current = GetHardwareCVar()
-    if not current then return false end
-    -- Save before changing anything, so a crash can never strand the player
+    if CursorFlag(current) ~= 1 or not g then return false end
     if g and g.cursorSavedHardware == nil then g.cursorSavedHardware = current end
     SetHardwareCVar("0")
     return UsingSoftwareCursor()
@@ -547,7 +565,9 @@ local function PointerFor(p, name)
     local key = p.cursorPointer
     if key == "classic" then return nil end
     if key == "none" then
-        if p.texture == "none" then return nil end
+        -- Effects Only still needs a visible pointer while the glow is hidden.
+        if p.texture == "none" or p.opacity == 0 or not S.texture:IsVisible()
+            or S.texture:GetAlpha() == 0 or S.frame:GetAlpha() == 0 then return nil end
         if name == "point" or not p.cursorContextual then return NO_POINTER end
         return nil
     end
@@ -573,7 +593,7 @@ local function Paint(name, err)
     if name == paintedName and theme == paintedTheme and err == paintedErr and ptr == paintedPointer then return end
     paintedName, paintedTheme, paintedErr, paintedPointer = name, theme, err, ptr
 
-    if ptr and ptr.none then
+    if ptr and (ptr.none or ptr.ring) then
         icon:SetAlpha(0)
         return
     end
@@ -632,7 +652,14 @@ local function ShowGlove()
     glovehidden = false
 end
 
+function CursorGlow:RingPointerActive()
+    local p = active and P()
+    local ptr = p and POINTERS[p.cursorPointer]
+    return ptr and ptr.ring or nil
+end
+
 local function Suspend()
+    rings.pointer.Hide()
     cursorFrame:Hide()
     ShowGlove()
     if worldLayer then worldLayer:Hide() end
@@ -646,6 +673,7 @@ local function OnUpdate(_, dt)
         return
     end
     if IsMouselooking and IsMouselooking() then
+        rings.pointer.Hide()
         -- The game hides the cursor while turning the camera anyway
         cursorFrame:Hide()
         return
@@ -672,6 +700,14 @@ local function OnUpdate(_, dt)
     local info = Hotspot(p, current.name)
     cursorFrame:ClearAllPoints()
     cursorFrame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x - size * info.x, y + size * info.y)
+    if info.ring then
+        rings.Hide()
+        S.texture:Hide()
+        rings.pointer.Draw(cursorFrame,p,x,y,dt,GetTime(),false,
+            UnitAffectingCombat("player"),0,info.ring)
+    else
+        rings.pointer.Hide()
+    end
     if info.dot and p.cursorClickDot then
         clickDot:ClearAllPoints()
         clickDot:SetPoint("CENTER", cursorFrame, "TOPLEFT", size * info.x, -size * info.y)
@@ -693,18 +729,18 @@ local function Stop()
     active = false
     driver:SetScript("OnUpdate", nil)
     Suspend()
-    RestoreHardwareCursor()
+    return RestoreHardwareCursor()
 end
 
 local function Start()
     if active then return true end
     if not (SetCursor and BuildWorldLayer()) then
-        CursorGlow:Print("Custom Cursor isn't supported by this version of the game.")
+        CursorGlow:Print(CursorGlow.Translate("Cursor not supported"))
         return false
     end
     if not UseSoftwareCursor() then
         RestoreHardwareCursor()
-        CursorGlow:Print("Custom Cursor couldn't switch the game to its software cursor, so it stayed off.")
+        CursorGlow:Print(CursorGlow.Translate("Software cursor unavailable"))
         return false
     end
     if #professionNames == 0 then LoadProfessionNames() end
@@ -715,12 +751,14 @@ local function Start()
     return true
 end
 
+local loggingOut = false
 local function Configure()
+    if loggingOut then return end
     local p = P()
     if not p then return end
     cursorFrame:SetSize(p.cursorSize or 36, p.cursorSize or 36)
-    paintedName = nil
-    local want = p.cursorEnabled and p.operationMode ~= "disabled"
+    paintedName, dirty = nil, true
+    local want = p.cursorEnabled and p.operationMode ~= "disabled" and E.Allowed()
     if want then
         if not Start() then p.cursorEnabled = false end
     else
@@ -728,14 +766,20 @@ local function Configure()
     end
 end
 
+CursorGlow.OnEffectsVisibility = Configure
+
 function CursorGlow:FixCursor()
-    Stop()
+    if self.EndPreviewTrial then self.EndPreviewTrial() end
     local p = P()
     if p then p.cursorEnabled = false end
-    -- Even with nothing saved, put the hardware cursor back
-    SetHardwareCVar("1")
+    local restored = Stop()
+    if ResetCursor then pcall(ResetCursor) elseif SetCursor then pcall(SetCursor, nil) end
     E.NotifyAll()
-    self:Print("Custom Cursor is off and the game's normal cursor is back.")
+    if restored then
+        self:Print(self.Translate("Custom Cursor") .. "  " .. self.Translate("Off"))
+    else
+        self:Print(self.Translate("After combat, run /cgcursor fix"))
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -778,7 +822,7 @@ if hooksecurefunc then
 end
 
 local ev = CreateFrame("Frame")
-for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT", "UPDATE_MOUSEOVER_UNIT",
+for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT", "PLAYER_REGEN_ENABLED", "UPDATE_MOUSEOVER_UNIT",
     "CURSOR_CHANGED", "WORLD_CURSOR_TOOLTIP_UPDATE", "CURSOR_UPDATE", "SPELLS_CHANGED",
     "GLOBAL_MOUSE_DOWN", "GLOBAL_MOUSE_UP" }) do
     -- Some of these don't exist in every client; registering an unknown event errors
@@ -787,11 +831,12 @@ end
 ev:SetScript("OnEvent", function(_, event)
     if not P() then return end
     if event == "PLAYER_LOGOUT" then
-        -- Leave the player's setting as they had it; it's switched again on next login
-        if active then
-            Suspend()
-            RestoreHardwareCursor()
-        end
+        loggingOut = true
+        Stop()
+        return
+    end
+    if event == "PLAYER_REGEN_ENABLED" then
+        if not active then RestoreHardwareCursor() end
         return
     end
     if event == "PLAYER_ENTERING_WORLD" then
@@ -845,7 +890,7 @@ E.OnInit(function(self)
             P().cursorEnabled = (input == "on")
             self:ApplySettings()
             E.NotifyAll()
-            self:Print(P().cursorEnabled and "Custom Cursor on." or "Custom Cursor off.")
+            self:Print(self.Translate("Custom Cursor") .. "  " .. self.Translate(P().cursorEnabled and "On" or "Off"))
         else
             self:Print("/cgcursor on, /cgcursor off, /cgcursor status, or /cgcursor fix to put the game's normal cursor back.")
         end
@@ -867,20 +912,22 @@ end
 local function PointerValues()
     local v = { classic = "Classic Arrow", class = "Match My Class", none = NO_POINTER.name }
     for k, ptr in pairs(POINTERS) do
-        v[k] = GAUNTLET_KEYS[k] and ptr.name or ("Elemental: " .. ptr.name)
+        v[k] = ptr.ring and ("Ring: " .. ptr.name) or GAUNTLET_KEYS[k] and ptr.name or ("Elemental: " .. ptr.name)
     end
     return v
 end
 
-local function PointerPreviewArgs(elemental)
+local function PointerPreviewArgs(group)
     local args = {}
     for i, key in ipairs(POINTER_ORDER) do
         local ptr = POINTERS[key]
-        if ptr and (GAUNTLET_KEYS[key] and not elemental or not GAUNTLET_KEYS[key] and elemental) then
+        local category = ptr and (ptr.ring and "rings" or GAUNTLET_KEYS[key] and "gloves" or "elemental")
+        if category == group then
             args["pp" .. i] = {
                 type = "description", order = i, width = 0.3,
                 name = function() return P().cursorPointer == key and "|cffffd100" .. ptr.name .. "|r" or ptr.name end,
-                image = POINTER_DIR .. ptr.file .. ".png", imageWidth = 64, imageHeight = 64,
+                pointerKey = key,
+                image = ptr.image or POINTER_DIR .. ptr.file .. ".png", imageWidth = 64, imageHeight = 64,
             }
         end
     end
@@ -919,11 +966,15 @@ local options = {
         },
         pointers = {
             type = "group", name = "Gauntlets", order = 1.1, inline = true,
-            args = PointerPreviewArgs(false),
+            args = PointerPreviewArgs("gloves"),
         },
         elementalPointers = {
             type = "group", name = "Elemental", order = 1.15, inline = true,
-            args = PointerPreviewArgs(true),
+            args = PointerPreviewArgs("elemental"),
+        },
+        ringPointers = {
+            type = "group", name = "Rings", order = 1.17, inline = true,
+            args = PointerPreviewArgs("rings"),
         },
         cursorPointer = {
             type = "select", name = "Pointer Style", order = 1.2, width = "full",

@@ -1,6 +1,6 @@
 -- CursorGlow Themes
 -- Made by Sharpedge_Gaming
--- v8.6 Midnight/Forever
+-- v8.8 Midnight/Forever
 --
 -- Holiday Themes, Class and Spec Themes, Mouseover Tint, Presets and Share Strings.
 
@@ -356,6 +356,7 @@ E.AddTicker(function(dt, now)
         if before ~= activeHoliday then E.RefreshTexture() end
     end
 
+    E.ambientWaiting = false
     local source, density, noCombat, colors
     if activeHoliday and p.holidayAmbient then
         local h = HOLIDAYS[activeHoliday]
@@ -366,9 +367,10 @@ E.AddTicker(function(dt, now)
         return false
     end
 
-    if not E.Allowed() or not S.texture:IsShown() or (noCombat and UnitAffectingCombat("player")) then
+    if not E.Allowed() or not S.texture:IsVisible() or (noCombat and UnitAffectingCombat("player")) then
         ambientAcc = 0
-        return true
+        E.ambientWaiting = true
+        return false
     end
 
     local rate = 10 * (tonumber(density) or 1) * (E.LowCPU() and 0.5 or 1)
@@ -433,8 +435,8 @@ end
 
 E.AddTicker(function(dt)
     local p = E.P()
-    if not (p and p.mouseoverEnabled) then
-        tint.amount, tint.kind = 0, nil
+    if not (p and p.mouseoverEnabled and E.Allowed()) then
+        tint.amount, tint.kind, tint.acc = 0, nil, 1
         return false
     end
     tint.acc = tint.acc + dt
@@ -450,6 +452,11 @@ E.AddTicker(function(dt)
     end
     local target = tint.kind and 1 or 0
     tint.amount = tint.amount + (target - tint.amount) * min(dt * 10, 1)
+    -- Once the fade finishes, the next mouseover event wakes the ticker.
+    if not tint.kind and tint.amount < 0.01 and not CursorGlow.previewMouseover then
+        tint.amount = 0
+        return false
+    end
     return true
 end)
 
@@ -922,7 +929,7 @@ local function ApplyPreset(id)
     end
     CursorGlow:ApplySettings()
     E.NotifyAll()
-    CursorGlow:Print("Applied the " .. preset.name .. " preset.")
+    CursorGlow:Print(CursorGlow.Translate("In use") .. "  " .. CursorGlow.Translate(preset.name))
 end
 -- Used by the settings window's preset cards
 -- Everything a preset sets, starting from the defaults. The spellbook uses
@@ -1064,10 +1071,57 @@ local function SplitEscaped(s, sep)
     return out
 end
 
+-- Resolve the actual settings controls once, after all modules have loaded.
+local rules
+local function ValidSetting(k, v)
+    if not rules then
+        rules = {}
+        local function visit(group)
+            for key, node in pairs(group and group.args or {}) do
+                if node.args then visit(node) end
+                if node.type == "range" or node.type == "select" then
+                    local choices = node.values
+                    if type(choices) == "function" then choices = choices() end
+                    rules[key] = { lo = node.min, hi = node.max, step = node.step, choices = choices }
+                end
+            end
+        end
+        visit(S.options)
+        visit(CursorGlow.wackyOptionsTable)
+        for _, page in ipairs(CursorGlow.extraOptionPages) do visit(page.options) end
+    end
+    local default = S.defaults.profile[k]
+    if type(v) ~= type(default) then return false end
+    local rule = CursorGlow.collections.rules[k] or rules[k]
+    if type(v) == "number" then
+        if v ~= v or v == math.huge or v == -math.huge then return false end
+        if not rule then return v == default end
+        if rule.lo and v < rule.lo or rule.hi and v > rule.hi then return false end
+        if rule.step and rule.step >= 1 and v ~= floor(v) then return false end
+    elseif type(v) == "table" then
+        if #v ~= 3 and #v ~= 4 then return false end
+        for i = 1, #v do
+            local n = v[i]
+            if type(n) ~= "number" or n ~= n or n < 0 or n > 1 then return false end
+        end
+    elseif type(v) == "string" and not rule then
+        return v == default
+    end
+    return not rule or not rule.choices or rule.choices[v] ~= nil
+end
+
+function CursorGlow:ValidateProfile(p)
+    for k, default in pairs(S.defaults.profile) do
+        if k ~= "minimap" and not ValidSetting(k, p[k]) then
+            p[k] = Copy(default)
+        end
+    end
+end
+
 local function DecodeValue(raw, default)
     local tag, rest = raw:sub(1, 1), raw:sub(2)
     local dt = type(default)
-    if tag == "b" and dt == "boolean" then return rest == "1" end
+    if tag == "b" and dt == "boolean" and (rest == "1" or rest == "0") then return rest == "1" end
     if tag == "n" and dt == "number" then
         local n = tonumber(rest)
         if n and n == n and n > -1e6 and n < 1e6 then return n end
@@ -1078,11 +1132,12 @@ local function DecodeValue(raw, default)
         return rest
     end
     if tag == "c" and dt == "table" then
+        if rest:find(",,") or rest:find("^,") or rest:find(",$") then return nil end
         local c = {}
         for num in rest:gmatch("[^,]+") do
             local n = tonumber(num)
             if not n then return nil end
-            c[#c + 1] = S.Clamp(n, 0, 1)
+            c[#c + 1] = n
         end
         if #c < 3 then return nil end
         return c
@@ -1091,16 +1146,64 @@ local function DecodeValue(raw, default)
 end
 
 local importStatus = ""
+-- Session history belongs to the actual AceDB profile, including when
+-- different characters use the same named setup. Never serialize it.
+local histories = setmetatable({}, { __mode = "k" })
 
-function CursorGlow:ImportLook(text)
-    text = (text or ""):gsub("%s", "")
+local function ApplyValues(p, values)
+    local previous = {}
+    for k in pairs(values) do previous[k] = Copy(p[k]) end
+    for k, v in pairs(values) do p[k] = Copy(v) end
+    local ok = pcall(CursorGlow.ApplySettings, CursorGlow)
+    if not ok then
+        for k, v in pairs(previous) do p[k] = v end
+        pcall(CursorGlow.ApplySettings, CursorGlow)
+        return nil
+    end
+    return previous
+end
+
+function CursorGlow:ClearImportHistory()
+    histories[E.P()] = nil
+end
+
+function CursorGlow:UndoImport()
+    local p = E.P()
+    local stack = histories[p]
+    if not stack or #stack == 0 then return false end
+    if self.EndPreviewTrial then self.EndPreviewTrial() end
+    if not ApplyValues(p, stack[#stack]) then return false end
+    table.remove(stack)
+    E.NotifyAll()
+    return true
+end
+
+function CursorGlow:CanUndoImport()
+    local stack = histories[E.P()]
+    return stack and #stack > 0 or false
+end
+
+function CursorGlow:ImportMessage() return importStatus end
+
+local function Status(key, detail)
+    local message = CursorGlow.Translate(key)
+    if detail then message = message .. "  " .. detail end
+    importStatus = message
+end
+
+function CursorGlow:InspectLook(text)
+    if type(text) ~= "string" or #text > 65536 then
+        Status("Invalid share string")
+        return false
+    end
+    text = text:gsub("%s", "")
     if text == "" then
-        importStatus = ""
+        Status("Paste a share string")
         return false
     end
     local payload = text:match("^CG1:(.+)$")
-    if not payload then
-        importStatus = "|cffff5555That doesn't look like a CursorGlow share string. They start with CG1:|r"
+    if not payload or #payload % 4 ~= 0 or not payload:match("^[%w+/]+=*$") then
+        Status("Invalid share string")
         return false
     end
     local decoded = Base64Decode(payload)
@@ -1108,8 +1211,8 @@ function CursorGlow:ImportLook(text)
     if decoded then
         body, sum = decoded:match("^(.*)|(%x+)$")
     end
-    if not body or Checksum(body) ~= sum then
-        importStatus = "|cffff5555This string is damaged or incomplete. Try copying it again.|r"
+    if not body or Checksum(body) ~= sum or Base64Encode(decoded) ~= payload then
+        Status("Invalid share string")
         return false
     end
 
@@ -1120,31 +1223,46 @@ function CursorGlow:ImportLook(text)
         local default = k and S.defaults.profile[k]
         if k and default ~= nil and IsShareKey(k) then
             local v = DecodeValue(rawv, default)
-            -- Texture keys must exist in this install
-            if v ~= nil and (k == "texture" or k:match("Texture$")) and type(v) == "string"
-                and v ~= "none" and not S.textureOptions[v] then
-                v = nil
+            if v == nil or not ValidSetting(k, v) or values[k] ~= nil then
+                Status("Invalid setting", k:sub(1, 64))
+                return false
             end
-            if v ~= nil then values[k] = v else skipped = skipped + 1 end
-        elseif entry ~= "" then
+            values[k] = v
+        elseif not k then
+            Status("Invalid share string")
+            return false
+        else
             skipped = skipped + 1
         end
     end
 
+    if not next(values) then
+        Status("No compatible settings")
+        return false
+    end
+    return values, skipped
+end
+
+function CursorGlow:ImportLook(text)
+    local values, skipped = self:InspectLook(text)
+    if not values then return false end
+    if self.EndPreviewTrial then self.EndPreviewTrial() end
     local p = E.P()
-    for k, v in pairs(S.defaults.profile) do
-        if IsShareKey(k) then p[k] = Copy(v) end
+    local previous = ApplyValues(p, values)
+    if not previous then
+        Status("Import failed")
+        return false
     end
+    local stack = histories[p] or {}
+    histories[p] = stack
+    if #stack >= 5 then table.remove(stack, 1) end
+    stack[#stack + 1] = previous
     local count = 0
-    for k, v in pairs(values) do
-        p[k] = v
-        count = count + 1
-    end
-    CursorGlow:ApplySettings()
+    for _ in pairs(values) do count = count + 1 end
     E.NotifyAll()
-    importStatus = string.format("|cff55ff55Imported %d settings.|r", count)
+    Status("Imported", count)
     if skipped > 0 then
-        importStatus = importStatus .. string.format(" |cffffcc00%d were skipped (made with a different version).|r", skipped)
+        importStatus = importStatus .. "   " .. self.Translate("Skipped") .. "  " .. skipped
     end
     return true
 end
@@ -1158,10 +1276,19 @@ ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 ev:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
 ev:RegisterEvent("ACTIVE_TALENT_GROUP_CHANGED")
 ev:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+ev:RegisterEvent("PLAYER_REGEN_ENABLED")
+ev:RegisterEvent("PLAYER_REGEN_DISABLED")
 ev:SetScript("OnEvent", function(_, event, unit)
     if not E.P() then return end
     if event == "UPDATE_MOUSEOVER_UNIT" then
-        if E.P().mouseoverEnabled then E.Wake() end
+        if E.P().mouseoverEnabled and E.Allowed() then
+            tint.acc = 1
+            E.Wake()
+        end
+        return
+    end
+    if event == "PLAYER_REGEN_ENABLED" or event == "PLAYER_REGEN_DISABLED" then
+        if E.Allowed() then tint.acc = 1; E.Wake() end
         return
     end
     if event == "PLAYER_SPECIALIZATION_CHANGED" and unit and unit ~= "player" then return end
@@ -1170,6 +1297,7 @@ ev:SetScript("OnEvent", function(_, event, unit)
 end)
 
 E.OnRefresh(function()
+    tint.acc = 1
     Evaluate()
     E.Wake()
 end)

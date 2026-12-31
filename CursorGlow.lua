@@ -1,6 +1,6 @@
 -- CursorGlow
 -- Made by Sharpedge_Gaming
--- v8.6 Midnight/Forever
+-- v8.8 Midnight/Forever
 
 local LibStub = LibStub or _G.LibStub
 local AceAddon        = LibStub:GetLibrary("AceAddon-3.0")
@@ -290,8 +290,62 @@ local function GetBaseColor()
     return UnpackColor(p and p.color, 1, 1, 1)
 end
 
-local function CharacterProfileName()
-    return UnitName("player") .. " - " .. GetRealmName()
+-- Keep Retail keys unchanged. Forever returns a surname as the second result.
+-- CursorGlowCharDB is per character, even when the account-wide key was shared.
+function CursorGlow:PrepareProfiles()
+    local first, surname = UnitName("player")
+    local realm = GetRealmName() or ""
+    local c = self.dbChar.char
+    local profiles = self.db.profiles
+    local legacy = (first or "") .. " - " .. realm
+    -- Updated AceDB versions can also change the key inside the per-character file.
+    local old = self.dbChar.sv and self.dbChar.sv.char and self.dbChar.sv.char[legacy]
+    if old and old ~= c and not c.migratedLegacyChar then
+        if not c.lastSelectedProfile then c.lastSelectedProfile = old.lastSelectedProfile end
+        if not c.autoSwitch and old.autoSwitch then c.autoSwitch = CopyTable(old.autoSwitch) end
+        c.migratedLegacyChar = true
+    end
+    local key = legacy
+    if (RegionalUniqueNamesEnabled and RegionalUniqueNamesEnabled()) or realm == "" or not first or first == "" then
+        local full = first or ""
+        if surname and surname ~= "" then full = full .. " " .. surname end
+        if full == "" or not surname or surname == "" then
+            full = (UnitGUID and UnitGUID("player")) or c.foreverIdentity or full
+        end
+        if not full or full == "" then
+            full = "Character " .. tostring(time()) .. "-" .. tostring(math.random(1000000))
+        end
+        c.foreverIdentity = full
+        key = full .. " - Forever"
+    end
+    if (strlenutf8 or string.len)(key) > 50 then
+        key = (UnitGUID and UnitGUID("player")) or c.shortProfileKey or ("Character " .. time() .. "-" .. math.random(1000000))
+        c.shortProfileKey = key
+    end
+    if key ~= legacy then
+        if not profiles[key] and profiles[legacy] then
+            profiles[key] = CopyTable(profiles[legacy])
+        end
+        if c.lastSelectedProfile == legacy then c.lastSelectedProfile = key end
+        local a = c.autoSwitch
+        if type(a) == "table" then
+            for k, v in pairs(a) do
+                if v == legacy then a[k] = key end
+            end
+        end
+    end
+    self.characterKey = key
+    if type(c.autoSwitch) == "table" then
+        -- Start at home on login and re-evaluate the current zone afterwards.
+        if not c.lastSelectedProfile and c.autoSwitch.home and profiles[c.autoSwitch.home] then
+            c.lastSelectedProfile = c.autoSwitch.home
+        end
+        c.autoSwitch.home = nil
+    end
+    if c.lastSelectedProfile == "Global" and self.dbGlobal.global.profileEnabled then
+        c.lastSelectedProfile = nil
+    end
+    self:SwitchProfile(self.dbGlobal.global.profileEnabled, nil, true)
 end
 
 -- Main frame and texture
@@ -396,7 +450,9 @@ local function HideTail(tail)
     tail.drawn = 0
 end
 
+local path = {}
 local function ResetTails()
+    path.x, path.lastMove = nil, nil
     for ti = 1, numTailsActive do
         local tail = tails[ti]
         if tail then
@@ -411,11 +467,17 @@ local function RebuildTails()
     if not CursorGlow.db then return end
     local p = CursorGlow.db.profile
 
-    for _, t in pairs(tailPool) do t:Hide() end
+    local count = floor(Clamp(p.numTails or 1, 1, MAX_TAILS))
+    if not p.enableTail then
+        ResetTails()
+        return
+    end
+    if tails[1] and tailLen == EffectiveTailLength() and numTailsActive == count then return end
+    ResetTails()
 
     tailLen = EffectiveTailLength()
     CursorGlow.tailLength = tailLen
-    numTailsActive = floor(Clamp(p.numTails or 1, 1, MAX_TAILS))
+    numTailsActive = count
 
     for ti = 1, MAX_TAILS do
         if ti <= numTailsActive then
@@ -465,18 +527,18 @@ end
 
 tailStyles.sparkle = function(tex, e, i, ab, seg)
     local f = AgeFade(e, ctxFade)
-    Place(tex, e.x, e.y, seg * f, seg * f, ctxR, ctxG, ctxB, f * ctxOp)
+    Place(tex, e.x, e.y, seg * f, seg * f, ctxR, ctxG, ctxB, f * ab * ctxOp)
 end
 
 tailStyles.wobble = function(tex, e, i, ab, seg)
     local f = AgeFade(e, ctxFade)
     local w = sin(ctxNow * 8 + e.phase) * ctxWobble * f
-    Place(tex, e.x + w, e.y + w, seg * f, seg * f, ctxR, ctxG, ctxB, f * ctxOp)
+    Place(tex, e.x + w, e.y + w, seg * f, seg * f, ctxR, ctxG, ctxB, f * ab * ctxOp)
 end
 
 tailStyles.burst = function(tex, e, i, ab, seg)
     local f = AgeFade(e, ctxFade * 0.6)
-    Place(tex, e.x, e.y, seg * f, seg * f, ctxR, ctxG, ctxB, f * ctxOp)
+    Place(tex, e.x, e.y, seg * f, seg * f, ctxR, ctxG, ctxB, f * ab * ctxOp)
 end
 
 tailStyles.rainbow = function(tex, e, i, ab, seg)
@@ -490,7 +552,7 @@ tailStyles.comet = function(tex, e, i, ab, seg)
 end
 
 tailStyles.pulse = function(tex, e, i, ab, seg)
-    local s = seg * (0.8 + 0.2 * sin(ctxNow * 7 + i))
+    local s = seg * (0.8 + 0.2 * sin(ctxNow * 7 + e.phase))
     Place(tex, e.x, e.y, s, s, ctxR, ctxG, ctxB, ab * ctxOp)
 end
 
@@ -501,12 +563,12 @@ tailStyles.twist = function(tex, e, i, ab, seg)
 end
 
 tailStyles.wave = function(tex, e, i, ab, seg)
-    local wave = sin(ctxNow * 5 + i) * 12 * ab
+    local wave = sin(ctxNow * 5 + e.phase) * 12 * ab
     Place(tex, e.x, e.y + wave, seg, seg, ctxR, ctxG, ctxB, ab * ctxOp)
 end
 
 tailStyles.bounce = function(tex, e, i, ab, seg)
-    local bounce = abs(sin(ctxNow * 6 + i)) * 28 * ab
+    local bounce = abs(sin(ctxNow * 6 + e.phase)) * 28 * ab
     Place(tex, e.x, e.y + bounce, seg, seg, ctxR, ctxG, ctxB, ab * ctxOp)
 end
 
@@ -516,13 +578,10 @@ tailStyles.fire = function(tex, e, i, ab, seg)
 end
 
 tailStyles.electric = function(tex, e, i, ab, seg)
-    local jitter = random(-3, 3)
-    local r, g, b
-    if i % 2 == 0 then
-        r, g, b = ResolveColor(0.2, 0.6, 1)
-    else
-        r, g, b = ResolveColor(1, 1, 1)
-    end
+    -- Keep the arc attached to the path instead of rerolling it on every frame.
+    local jitter = 2 * sin(e.phase * 3 + ctxNow * 5)
+    local white = .5 + .5 * sin(e.phase * 2 + ctxNow * 3)
+    local r, g, b = ResolveColor(.2 + .8 * white, .6 + .4 * white, 1)
     Place(tex, e.x + jitter, e.y + jitter, seg, seg, r, g, b, ab * ctxOp)
 end
 
@@ -531,14 +590,38 @@ tailStyles.ribbon = function(tex, e, i, ab, seg)
 end
 
 tailStyles.bubble = function(tex, e, i, ab, seg)
-    if i % 5 == 0 then
+    if e.bubble then
         Place(tex, e.x, e.y, seg * 1.4, seg * 1.4, ctxR, ctxG, ctxB, ab * ctxOp * 0.4)
     else
         Place(tex, e.x, e.y, seg, seg, ctxR, ctxG, ctxB, ab * ctxOp)
     end
 end
 
-local function PushTails(x, y)
+-- Split the cursor path by distance. Carry the fractional step through
+-- corners and interpolate sample times even when several land in one frame.
+function CursorGlow.SamplePath(state,x,y,size,now,step,limit,emit)
+    if not state.x or now-state.time > .25 or now < state.time or now-state.moved > .23 then
+        state.rest,state.serial=0,0
+        emit(x,y,size,now,0)
+    else
+        local dx,dy=x-state.x,y-state.y
+        local distance=sqrt(dx*dx+dy*dy)
+        if distance > 0 then
+            local steps=distance/step
+            local total=state.rest+steps
+            local count=floor(total)
+            for i=max(1,count-limit+1),count do
+                local t=(i-state.rest)/steps
+                emit(state.x+t*dx,state.y+t*dy,state.size+t*(size-state.size),
+                    state.time+t*(now-state.time),state.serial+i)
+            end
+            state.rest,state.serial=total-count,state.serial+count
+        end
+    end
+    state.x,state.y,state.size,state.time,state.moved=x,y,size,now,now
+end
+
+local function PushTails(x, y, size, born, serial)
     local center = (numTailsActive + 1) / 2
     local jitter = 0
     if ctxStyle == "sparkle" or ctxStyle == "wobble" then
@@ -554,14 +637,11 @@ local function PushTails(x, y)
             tail.head = head
             local e = tail.buf[head]
             local px = x + (ti - center) * ctxSpacing
-            if jitter > 0 then
-                e.x = px + (random() * 2 - 1) * jitter
-                e.y = y + (random() * 2 - 1) * jitter
-            else
-                e.x, e.y = px, y
-            end
-            e.t = ctxNow
-            e.phase = random() * TWO_PI
+            e.phase = serial * .43 + ti * 1.7
+            e.bubble = serial % 5 == 0
+            e.x = px + sin(e.phase * 1.31) * jitter
+            e.y = y + cos(e.phase * .93) * jitter
+            e.size, e.t = size, born
             if tail.count < tailLen then
                 tail.count = tail.count + 1
             end
@@ -569,16 +649,22 @@ local function PushTails(x, y)
     end
 end
 
-local function DrawTails(size)
+local function DrawTails()
     local style = tailStyles[ctxStyle] or tailStyles.classic
+    local life = (ctxStyle=="burst" or ctxStyle=="sparkle" or ctxStyle=="wobble") and ctxFade or .65
+    -- Dense additive strokes should keep their color through tight turns.
+    ctxOp = ctxOp * .56
     for ti = 1, numTailsActive do
         local tail = tails[ti]
         if tail then
             local count, head, buf, tex = tail.count, tail.head, tail.buf, tail.tex
             for i = 1, count do
                 local e = buf[((head - i) % tailLen) + 1]
-                local ab = (tailLen - i + 1) / tailLen
-                local seg = ctxTaper and (size * (0.3 + 0.7 * ab)) or size
+                local age = max(0,ctxNow-e.t-.06)
+                local fade = max(0,1-age/life)
+                local ab = max(0,1-(i-1+path.rest)/tailLen)
+                local seg = e.size * (ctxTaper and (.3+.7*ab) or 1)
+                ab = ab * fade * fade * (3-2*fade)
                 style(tex[i], e, i, ab, seg)
             end
             for i = count + 1, tail.drawn do
@@ -591,23 +677,8 @@ local function DrawTails(size)
     tailsDrawn = true
 end
 
-local function FadeTails(size, still)
-    local k = max(1 - still, 0)
-    for ti = 1, numTailsActive do
-        local tail = tails[ti]
-        if tail then
-            local head, buf, tex = tail.head, tail.buf, tail.tex
-            for i = 1, tail.count do
-                local e = buf[((head - i) % tailLen) + 1]
-                local a = ((tailLen - i + 1) / tailLen) * k
-                Place(tex[i], e.x, e.y, size * a, size * a, ctxR, ctxG, ctxB, a * ctxOp)
-            end
-        end
-    end
-end
-
 -- Stationary sparkles
--- One shared OnUpdate function stored on each pooled frame. Hidden frames do not tick.
+-- Only visible effects enter the shared animation queue.
 
 local sparkles = {}
 local sparklePoolCount = 24
@@ -663,7 +734,6 @@ local function RefreshSparkles()
             tex:SetBlendMode("ADD")
             f.texture = tex
             f.age, f.life, f.size, f.peak = 0, 1, 1, 1
-            f:SetScript("OnUpdate", SparkleOnUpdate)
             f:Hide()
             sparkles[i] = f
         end
@@ -701,7 +771,7 @@ local function SpawnIdleSparkle(x, y, scale)
         y + (random() * 2 - 1) * offset)
     f:SetSize(size, size)
     f:SetAlpha(f.peak)
-    f:Show()
+    CursorGlow.engine.Animate(f, SparkleOnUpdate)
     sparklesActive = true
 end
 
@@ -736,7 +806,11 @@ local function RefreshParticles()
     local path = textureOptions[p.explosionTexture] or textureOptions["ring1"]
     local r, g, b = ResolveColor(UnpackColor(p.explosionColor, 1, 1, 1))
 
-    for i = 1, NUM_PARTICLES do
+    local limit = IsLowCPU() and 40 or NUM_PARTICLES
+    if particles.size == size and particles.path == path and particles.r == r
+        and particles.g == g and particles.b == b and particles.limit == limit then return end
+    for i = limit + 1, #particles do particles[i]:Hide() end
+    for i = 1, limit do
         local pt = particles[i]
         if not pt then
             pt = CreateFrame("Frame", nil, UIParent)
@@ -746,7 +820,6 @@ local function RefreshParticles()
             tex:SetAllPoints(pt)
             pt.texture = tex
             pt.px, pt.py, pt.vx, pt.vy, pt.alpha = 0, 0, 0, 0, 0
-            pt:SetScript("OnUpdate", ParticleOnUpdate)
             pt:Hide()
             particles[i] = pt
         end
@@ -754,6 +827,8 @@ local function RefreshParticles()
         pt.texture:SetTexture(path)
         pt.texture:SetVertexColor(r, g, b, 1)
     end
+    particles.size, particles.path, particles.limit = size, path, limit
+    particles.r, particles.g, particles.b = r, g, b
 end
 
 local function TriggerExplosion()
@@ -767,7 +842,9 @@ local function TriggerExplosion()
     cx, cy = cx / scale, cy / scale
     local spread = max(1, floor(tonumber(p.explosionSize) or 15))
 
-    for i = 1, #particles do
+    local limit = IsLowCPU() and 40 or NUM_PARTICLES
+    if particles.limit ~= limit then RefreshParticles() end
+    for i = 1, limit do
         local pt = particles[i]
         local angle = random() * TWO_PI
         local dist = random(1, spread)
@@ -777,12 +854,12 @@ local function TriggerExplosion()
         pt.alpha = 1
         pt:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx, cy)
         pt:SetAlpha(1)
-        pt:Show()
+        CursorGlow.engine.Animate(pt, ParticleOnUpdate)
     end
 end
 
 -- Click ripples
--- Pooled ring frames sharing one OnUpdate function, reused round robin.
+-- Pooled rings are reused round robin.
 
 local ripples = {}
 local rippleIndex = 1
@@ -822,7 +899,6 @@ local function RefreshRipples()
             tex:SetBlendMode("ADD")
             f.texture = tex
             f.age, f.life, f.s0, f.s1, f.peak = 0, 1, 1, 1, 1
-            f:SetScript("OnUpdate", RippleOnUpdate)
             f:Hide()
             ripples[i] = f
         end
@@ -866,7 +942,7 @@ local function TriggerRipple(button)
     f:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx / scale, cy / scale)
     f:SetSize(f.s0, f.s0)
     f:SetAlpha(f.peak)
-    f:Show()
+    CursorGlow.engine.Animate(f, RippleOnUpdate)
 end
 
 -- Appearance refresh
@@ -893,10 +969,10 @@ local function ApplyMainTexture()
     end
     CursorGlow.noTexture = (key == "none")
     currentTexturePath = (not CursorGlow.noTexture and textureOptions[key]) or textureOptions[DEFAULT_TEXTURE]
-    CursorGlow.mainTexturePath = currentTexturePath
-    texture:SetTexture(currentTexturePath)
-    for _, t in pairs(tailPool) do
-        t:SetTexture(currentTexturePath)
+    if CursorGlow.mainTexturePath ~= currentTexturePath then
+        CursorGlow.mainTexturePath = currentTexturePath
+        texture:SetTexture(currentTexturePath)
+        for _, t in pairs(tailPool) do t:SetTexture(currentTexturePath) end
     end
     if CursorGlow.noTexture then
         texture:Hide()
@@ -1018,20 +1094,21 @@ do
         end
         outlineTex:SetAlpha(alpha)
     end
-    outlineFrame:SetScript("OnUpdate", OnUpdate)
+    outlineState.update = OnUpdate
 
     RefreshOutline = function()
         local p = CursorGlow.db and CursorGlow.db.profile
         if not p then return end
         RefreshSize()
         liveColor[1], liveColor[2], liveColor[3] = mainR, mainG, mainB
-        local show = (p.outlineEnabled and not glowPassive) and true or false
+        local show = (p.outlineEnabled and frame:IsShown() and not glowPassive) and true or false
         if show and not outlineFrame:IsShown() then
             -- Fresh start: no stale position, and fade in from nothing
             lastX, lastY = nil, nil
             fade = 0
         end
         outlineFrame:SetShown(show)
+        outlineState.enabled = show
     end
 
     -- Keep the size right if the player changes resolution, UI scale, or cursor size
@@ -1090,6 +1167,24 @@ local function UpdateAddonVisibility()
         ResetTails()
     end
     RefreshOutline()
+    if not active then
+        CursorGlow.collections.Hide()
+        for _, pt in ipairs(particles) do pt:Hide() end
+        for _, ring in ipairs(ripples) do ring:Hide() end
+        if CursorGlow.WackyPause then CursorGlow:WackyPause() end
+    end
+    if CursorGlow.effectsActive ~= active or CursorGlow.lastOperationMode ~= mode then
+        CursorGlow.lastOperationMode = mode
+        CursorGlow.effectsActive = active
+        if CursorGlow.engine then
+            if active then
+                CursorGlow.engine.Wake()
+            else
+                CursorGlow.engine.Suspend()
+            end
+        end
+        if CursorGlow.OnEffectsVisibility then CursorGlow:OnEffectsVisibility() end
+    end
 end
 
 -- Low CPU and FPS watcher
@@ -1099,6 +1194,7 @@ local function SetFPSLowCPU(enable)
     if fpsLowCPU == enable then return end
     fpsLowCPU = enable
     RebuildTails()
+    RefreshParticles()
 end
 
 local fpsTicker
@@ -1425,6 +1521,7 @@ function CursorGlow:ApplySettings()
     if type(p.color) ~= "table" then p.color = { 1, 1, 1 } end
     if type(p.minimap) ~= "table" then p.minimap = { hide = false } end
 
+    if self.ValidateProfile then self:ValidateProfile(p) end
     ApplyMainTexture()
     RebuildTails()
     RefreshColors()
@@ -1452,24 +1549,26 @@ function CursorGlow:ApplySettings()
     end
 end
 
-function CursorGlow:SwitchProfile(forceGlobal, profileName)
-    if profileName then
-        self.db:SetProfile(profileName)
-        self.dbChar.char.lastSelectedProfile = profileName
-    elseif forceGlobal or self.dbGlobal.global.profileEnabled then
-        self.db:SetProfile("Global")
-        self.dbGlobal.global.profileEnabled = true
-    else
-        local characterProfileName = CharacterProfileName()
-        self.db:SetProfile(characterProfileName)
-        self.dbGlobal.global.profileEnabled = false
-        self.dbChar.char.lastSelectedProfile = characterProfileName
+function CursorGlow:SwitchProfile(forceGlobal, profileName, initializing)
+    local c = self.dbChar.char
+    local shared = self.dbGlobal.global
+    local name = profileName or c.lastSelectedProfile
+    if type(name) ~= "string" or name:match("^%s*$") or (strlenutf8 or string.len)(name) > 50
+        or (not profileName and (not self.db.profiles[name] or (name == "Global" and not initializing))) then
+        name = self.characterKey
     end
-    self:ApplySettings()
+    if forceGlobal then
+        name = "Global"
+    else
+        c.lastSelectedProfile = name
+    end
+    shared.profileEnabled = forceGlobal and true or false
+    if not initializing and type(c.autoSwitch) == "table" then c.autoSwitch.home = nil end
+    self.db:SetProfile(name)
 end
 
 function CursorGlow:OnProfileChanged()
-    self.dbChar.char.lastSelectedProfile = self.db:GetCurrentProfile()
+    -- Only explicit choices in SwitchProfile change the login profile.
     self:ApplySettings()
 end
 
@@ -1522,13 +1621,7 @@ local options = {
                     type = "toggle", name = L["Enable Global Profile"], desc = L["Use the same settings for all characters"], order = 1,
                     get = function() return CursorGlow.dbGlobal.global.profileEnabled end,
                     set = function(_, val)
-                        CursorGlow.dbGlobal.global.profileEnabled = val
-                        if val then
-                            CursorGlow.db:SetProfile("Global")
-                        else
-                            CursorGlow.db:SetProfile(CharacterProfileName())
-                        end
-                        CursorGlow:ApplySettings()
+                        CursorGlow:SwitchProfile(val)
                     end,
                 },
                 operationMode = {
@@ -1890,7 +1983,7 @@ local options = {
             args = {
                 enableTail = {
                     type = "toggle", name = L["Enable Tail Effect"], desc = L["Toggle the tail effect behind the cursor"], order = 1,
-                    set = Setter(function() if not P().enableTail then ResetTails() end end),
+                    set = Setter(RebuildTails),
                 },
                 tailLength = {
                     type = "range", name = L["Tail Length"], desc = L["Adjust the length of the cursor tail"], order = 2, min = 10, max = MAX_TAIL_LENGTH, step = 1,
@@ -2053,7 +2146,7 @@ local options = {
                 lowCPUMode = {
                     type = "toggle", name = "Low CPU Mode", order = 1,
                     desc = "Update less often and use a shorter tail for better performance on older computers.",
-                    set = Setter(RebuildTails),
+                    set = Setter(function() RebuildTails(); RefreshParticles() end),
                 },
                 lowCPUUpdateInterval = {
                     type = "range", name = "Low CPU Update Interval (ms)", order = 2, min = 20, max = 500, step = 10,
@@ -2125,14 +2218,8 @@ function CursorGlow:OnInitialize()
     self.dbChar   = AceDB:New("CursorGlowCharDB", charDefaults, true)
     self.dbGlobal = AceDB:New("CursorGlowGlobalDB", globalDefaults, true)
 
-    -- Pick the profile before callbacks exist so this does not trigger a refresh
-    if self.dbGlobal.global.profileEnabled then
-        self.db:SetProfile("Global")
-    elseif self.dbChar.char.lastSelectedProfile then
-        self.db:SetProfile(self.dbChar.char.lastSelectedProfile)
-    else
-        self.db:SetProfile(CharacterProfileName())
-    end
+    -- Migrate before callbacks so intermediate states never reach the renderer.
+    self:PrepareProfiles()
 
     if type(self.db.profile.minimap) ~= "table" then
         self.db.profile.minimap = { hide = false }
@@ -2243,6 +2330,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
     if not CursorGlow.db then return end
 
     if event == "GLOBAL_MOUSE_DOWN" then
+        if frame:IsShown() and not glowPassive and not wasMouselooking then
+            CursorGlow.collections.Click()
+        end
         cameraDrag.OnMouseDown(arg1)
         if arg1 == "LeftButton" then
             TriggerExplosion()
@@ -2419,7 +2509,10 @@ local function DrawMainTexture(p, gx, gy, size, opacity, shakeE, now, scale, ela
     texture:SetPoint("CENTER", UIParent, "BOTTOMLEFT", gx, gy + bounceY)
     texture:SetSize(size, size)
     texture:SetAlpha(alpha)
-    if not texture:IsShown() then texture:Show() end
+    if not texture:IsShown() then
+        texture:Show()
+        if CursorGlow.engine.ambientWaiting then CursorGlow.engine.Wake() end
+    end
 
     if p.rotationEnabled then
         local angle = ((CursorGlow.rotationAngle or 0) + (p.rotationSpeed or 30) * DEG_TO_RAD * elapsed) % TWO_PI
@@ -2447,22 +2540,27 @@ local function UpdateTails(p, tx, ty, tailMoving, tailSize, opacity, now, cr, cg
         ctxR, ctxG, ctxB = mainR, mainG, mainB
     end
 
+    if not tailMoving and not tailsDrawn then return end
+    ctxStyle   = p.tailEffectStyle or "classic"
+    ctxFade    = max(tonumber(p.tailParticleSpeed) or 0.5, 0.05)
+    ctxScatter = tonumber(p.tailParticleScatter) or 6
+    ctxWobble  = tonumber(p.tailParticleWobble) or 5
+    ctxSpacing = tonumber(p.tailSpacing) or 10
+    ctxTaper   = p.tailTaper and true or false
     if tailMoving then
-        ctxStyle   = p.tailEffectStyle or "classic"
-        ctxFade    = max(tonumber(p.tailParticleSpeed) or 0.5, 0.05)
-        ctxScatter = tonumber(p.tailParticleScatter) or 6
-        ctxWobble  = tonumber(p.tailParticleWobble) or 5
-        ctxSpacing = tonumber(p.tailSpacing) or 10
-        ctxTaper   = p.tailTaper and true or false
-        PushTails(tx, ty)
-        DrawTails(tailSize)
-    elseif tailsDrawn then
-        if tailStillTime >= 1 then
-            ResetTails()
-        else
-            FadeTails(tailSize, tailStillTime)
-        end
+        -- Only new samples inherit size changes. A single stationary frame
+        -- must never shrink, recolor or revive the entire history.
+        local prior = path.x and path.size or tailSize
+        local size = prior + (tailSize-prior) * (1-math.exp(-elapsed*30))
+        CursorGlow.SamplePath(path,tx,ty,size,now,Clamp(size*.13,2,12),tailLen,PushTails)
+        path.lastMove = now
+    elseif tailStillTime >= max(.72,ctxFade+.07) then
+        ResetTails()
+        return
+    else
+        path.time = now
     end
+    DrawTails()
 end
 
 local function UpdateIdleExtras(p, moving, x, y, scale, now, elapsed)
@@ -2494,7 +2592,7 @@ local function OnUpdate(_, elapsed)
     if p.lowCPUMode or fpsLowCPU then
         lowCPUAcc = lowCPUAcc + elapsed
         local interval = (tonumber(p.lowCPUUpdateInterval) or 100) / 1000
-        if lowCPUAcc < interval then return end
+        if lowCPUAcc + 1e-7 < interval then return end
         elapsed = lowCPUAcc
         lowCPUAcc = 0
     else
@@ -2502,6 +2600,8 @@ local function OnUpdate(_, elapsed)
     end
     if elapsed <= 0 then elapsed = 0.0001 end
 
+    if CursorGlow.perf then CursorGlow.perf.glow = CursorGlow.perf.glow + 1 end
+    if outlineState.enabled then outlineState.update(nil, elapsed) end
     if HandleMouselook(p, elapsed) then
         if CursorGlow.WackyPause then CursorGlow:WackyPause() end
         return
@@ -2606,23 +2706,39 @@ local function OnUpdate(_, elapsed)
     local gx, gy, settling = UpdateElastic(p, x, y, elapsed)
 
     local showWhenStill = p.operationMode == "enabledAlwaysOnCursor"
-    if moving or pulsing or showWhenStill or settling or shakeE > 0 then
+    local collection = CursorGlow:RingPointerActive()
+    if collection then
+        -- The cursor driver renders the ring, even in low CPU mode.
+        CursorGlow.collections.Hide()
+        collection = true
+    else
+        collection = CursorGlow.collections.Draw(frame, p, gx, gy, elapsed, now, moving,
+            inCombat, shakeE > 0 and size or 0)
+    end
+    if collection then
+        texture:Hide()
+        if tailsDrawn then ResetTails() end
+    elseif moving or pulsing or showWhenStill or settling or shakeE > 0 then
         DrawMainTexture(p, gx, gy, size, opacity, shakeE, now, scale, elapsed)
+    elseif p.enableTail and texture:IsShown() and path.lastMove and now-path.lastMove < .09 then
+        texture:SetAlpha(opacity * (1 - max(0,now-path.lastMove-.03)/.06))
     elseif texture:IsShown() then
         texture:Hide()
     end
 
-    if p.elasticEnabled and p.elasticTailFollowsGlow then
-        UpdateTails(p, gx, gy, moving or settling, tailSize, opacity, now, cr, cg, cb, elapsed)
-    else
-        UpdateTails(p, x, y, moving, tailSize, opacity, now, cr, cg, cb, elapsed)
+    if not collection then
+        if p.elasticEnabled and p.elasticTailFollowsGlow then
+            UpdateTails(p, gx, gy, moving or settling, tailSize, opacity, now, cr, cg, cb, elapsed)
+        else
+            UpdateTails(p, x, y, moving, tailSize, opacity, now, cr, cg, cb, elapsed)
+        end
     end
 
     UpdateIdleExtras(p, moving, x, y, scale, now, elapsed)
 
     if CursorGlow.WackyUpdate then
         CursorGlow:WackyUpdate(p, x, y, gx, gy, size, moving, stillTime, elapsed, now,
-            cr, cg, cb, opacity, texture:IsShown())
+            cr, cg, cb, opacity, collection or texture:IsShown())
     end
 end
 

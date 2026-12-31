@@ -1,6 +1,6 @@
 -- CursorGlow Spellbook (settings)
 -- Made by Sharpedge_Gaming
--- v8.6 Midnight/Forever
+-- v8.8 Midnight/Forever
 --
 -- CursorGlow's settings, laid out as a spellbook. Chapter tabs run down the
 -- side. The left page lists the chapter's effects as spell icons over a
@@ -16,6 +16,7 @@
 
 local CG = LibStub("AceAddon-3.0"):GetAddon("CursorGlow")
 
+local T8 = CG.Translate
 local function S() return CG.shared end
 local function P() return CG.db.profile end
 local function G() return CG.dbGlobal.global end
@@ -219,7 +220,7 @@ local DESC = {
     mouseoverFriendly = "The color for friendlies.",
 
     -- Custom Cursor
-    cursorPointer = "Your everyday pointer. Pick one of the six gauntlets or six elemental pointers shown below. Match My Class picks the gauntlet that fits your class. None (Effects Only) hides the pointer completely, so your glow and effects are your cursor and you click with the center of the glow.",
+    cursorPointer = "Enable Custom Pointer, then click a glove, elemental pointer or ring. Rings click at the center. Turn Mouseover Icons off to keep the same pointer everywhere.",
     cursorSize = "How big the custom pointer is. The Fel Bone Spike and Wildwood Staff have a lot of detail and look best at 48 or bigger. The default is 56.",
     cursorColor = "Tints the pointer, used when the pointer style is set to a color option.",
     cursorHideMethod = "How the game's glove gets hidden. Leave this on Standard unless you still see the glove next to your custom pointer.",
@@ -273,7 +274,7 @@ local DESC = {
     snakeReset = "Sets your best score back to 0.",
 
     -- Setup
-    operationMode = "When CursorGlow shows: always, only in combat, only out of combat, or never.",
+    operationMode = "Show the glow normally, in combat only, even when still, or never.",
     showMinimapIcon = "Shows the CursorGlow button around your minimap. Click it to open this book.",
     globalProfileEnabled = "Every character uses the same settings. Turn it off to give each character its own look.",
 
@@ -282,8 +283,8 @@ local DESC = {
     colorblindHighContrastThreshold = "For High Contrast: colors darker than this turn white, brighter ones turn yellow.",
 
     -- Performance
-    lowCPUMode = "Updates the glow less often and shortens the tail. Use this on older computers or if you notice slowdowns.",
-    lowCPUUpdateInterval = "How often the glow updates in Low CPU Mode. Higher saves more but looks choppier.",
+    lowCPUMode = "Updates glow and outline less often, shortens the tail and reduces particles. Custom pointer movement stays at full speed.",
+    lowCPUUpdateInterval = "Time between glow updates. Click and ambient effects use at most 50 ms between updates so short effects remain visible.",
     lowCPUTailLength = "How long the tail is in Low CPU Mode.",
     autoDisableLowFPS = "If your frame rate stays low, CursorGlow steps back on its own, then comes back when things speed up.",
     lowFPSThreshold = "The frame rate that counts as low.",
@@ -311,7 +312,7 @@ local function PresetGroupSpell(key, name, icon)
             for _, pr in ipairs(CG.presets and CG.presets.list or {}) do
                 if pr.group == key then n = n + 1 end
             end
-            return n .. " looks"
+            return T8("Looks") .. "  " .. n
         end,
         about = function()
             for _, g in ipairs(CG.presets and CG.presets.groups or {}) do
@@ -325,6 +326,8 @@ local CHAPTERS = {
     { key = "presets", title = "Presets", icon = I .. "INV_Misc_Book_11",
       blurb = "Ready made looks. Preview any of them, then keep the one you like.",
       spells = {
+        { key = "welcome", name = "Quick Setup", icon = I .. "INV_Misc_Book_09", custom = "welcome",
+          about = "Choose a look, try it, then decide when it appears." },
         PresetGroupSpell("clean", "Clean & Subtle", "Ability_Hunter_SniperShot"),
         PresetGroupSpell("elemental", "Elemental", "Spell_Fire_Fireball02"),
         PresetGroupSpell("class", "Class Looks", "Ability_Warrior_BattleShout"),
@@ -333,13 +336,15 @@ local CHAPTERS = {
         { key = "p_mine", name = "My Looks", icon = I .. "INV_Misc_Note_01", custom = "myLooks",
           statusText = function()
               local n = #(G().myLooks or {})
-              return n == 1 and "1 saved" or (n .. " saved")
+              return T8("Saved") .. "  " .. n
           end,
           about = "Save your current look under a name and come back to it any time. Your saved looks work on every character and in every profile." },
       } },
     { key = "glow", title = "The Glow", icon = I .. "Spell_Holy_HolyBolt",
       blurb = "The light that sits on your cursor, and the ways it can move.",
       spells = {
+        { key = "collections", name = "Collections", icon = I .. "INV_Misc_Gem_Amethyst_02", custom = "collections", statusText = function() return P().collection end,
+          about = "Ten animated rings. Use the preview to tune the layers before taking one into combat." },
         { key = "glow", name = "Your Glow", icon = I .. "Spell_Holy_HolyBolt", custom = "glow",
           about = "The glow that follows your cursor. Pick its shape, color and size here. It grows when you move fast and shrinks when you slow down." },
         { key = "pulse", name = "Pulse", icon = I .. "Spell_Holy_PowerInfusion", enable = { "main", { "pulseSettings", "pulseEnabled" } }, try = "pulse",
@@ -439,9 +444,9 @@ local CHAPTERS = {
       blurb = "Swap the game's plain glove for a hand painted pointer.",
       spells = {
         { key = "pointer", name = "Custom Pointer", icon = I .. "INV_Gauntlets_04", enable = { CURSOR_TBL, { "cursorEnabled" } }, try = "cursor",
-          opts = { { CURSOR_TBL, { "cursorPointer" } }, { CURSOR_TBL, { "pointers" } }, { CURSOR_TBL, { "elementalPointers" } }, { CURSOR_TBL, { "cursorSize" } },
+          opts = { { CURSOR_TBL, { "cursorPointer" } }, { CURSOR_TBL, { "pointers" } }, { CURSOR_TBL, { "elementalPointers" } }, { CURSOR_TBL, { "ringPointers" } }, { CURSOR_TBL, { "cursorSize" } },
                    { CURSOR_TBL, { "cursorColor" } }, { CURSOR_TBL, { "cursorHideMethod" } }, { CURSOR_TBL, { "fix" } }, { CURSOR_TBL, { "notes" } } },
-          about = "Replaces the game's glove with a hand painted pointer: one of six gauntlets, or a frost shard, phoenix quill, fel spike, arcane scepter, wildwood staff or void blade. Your glow and effects still work on top of it." },
+          about = "Replace the glove with a custom pointer. Ring pointers use Size here and effects from The Glow > Collections. Your saved glow returns when you switch back." },
         { key = "icons", name = "Mouseover Icons", icon = I .. "INV_Misc_Bag_08", enable = { CURSOR_TBL, { "cursorContextual" } },
           opts = { { CURSOR_TBL, { "cursorTheme" } }, { CURSOR_TBL, { "preview" } }, { CURSOR_TBL, { "cursorSmartWorld" } },
                    { CURSOR_TBL, { "cursorClickDot" } }, { CURSOR_TBL, { "cursorShowErrors" } } },
@@ -488,7 +493,7 @@ local CHAPTERS = {
         { key = "access", name = "Accessibility", icon = I .. "INV_Misc_Spyglass_02", enable = { "main", { "accessibility", "colorblindEnabled" } },
           opts = { { "main", { "accessibility" } } },
           about = "Swaps your colors for ones that stay easy to see with color blindness, and keeps every effect easy to tell apart." },
-        { key = "speed", name = "Performance", icon = I .. "INV_Misc_PocketWatch_01",
+        { key = "speed", name = "Performance", custom = "diagnostics", icon = I .. "INV_Misc_PocketWatch_01",
           opts = { { "main", { "performance" } }, { "wacky", { "wackyMaxParticles" } } },
           about = "Settings that make CursorGlow lighter on older computers. Most people never need to touch these." },
       } },
@@ -497,6 +502,9 @@ local CHAPTERS = {
 
 local TITLE_FONT = "Fonts\\MORPHEUS.TTF"
 local BODY_FONT = "Fonts\\FRIZQT__.TTF"
+if STANDARD_TEXT_FONT and GetLocale() ~= "enUS" and GetLocale() ~= "enGB" then
+    TITLE_FONT, BODY_FONT = STANDARD_TEXT_FONT, STANDARD_TEXT_FONT
+end
 
 ------------------------------------------------------------
 -- Theme
@@ -550,7 +558,7 @@ end
 
 local titleFS, whatsNewTitleFS
 local function TitleText(prefix)
-    return (prefix or "") .. "Cursor|cffe8c060Glow|r"
+    return (prefix and (T8("Show What's New") .. "   ") or "") .. "Cursor|cffe8c060Glow|r"
 end
 
 -- The book keeps its own ink colors. This just keeps the titles current.
@@ -599,8 +607,8 @@ local function Text(parent, size, color, layer)
 end
 
 local function Resolve(v, ...)
-    if type(v) == "function" then return v(...) end
-    return v
+    if type(v) == "function" then return T8(v(...)) end
+    return T8(v)
 end
 
 local function Tooltip(frame, title, body)
@@ -913,6 +921,7 @@ local function ListFrom(spec)
         for key, label in pairs(values) do list[#list + 1] = { key = key, label = label } end
         table.sort(list, function(a, b) return tostring(a.label) < tostring(b.label) end)
     end
+    if spec.dbKey then for _, item in ipairs(list) do item.label = T8(item.label) end end
     return list, values
 end
 
@@ -959,7 +968,7 @@ local function MakeDropdown(parent, spec, width)
         local _, values = ListFrom(spec)
         local cur = spec.get()
         local label = values[cur] or tostring(cur or "")
-        self.value:SetText(label)
+        self.value:SetText(spec.dbKey and T8(label) or label)
         local path = spec.textures and S().textureOptions[cur]
         if path then
             self.icon:SetTexture(path)
@@ -1152,9 +1161,10 @@ end
 -- A small picture with an optional caption, laid out in rows (Custom Cursor previews)
 local function MakeImage(parent, spec)
     local iw, ih = spec.imageWidth or 40, spec.imageHeight or 40
-    local w = CreateFrame("Frame", nil, parent)
+    local w = CreateFrame(spec.pointerKey and "Button" or "Frame", nil, parent)
     w.spec = spec
-    w:SetSize(math.max(iw, 64), ih + 18)
+    local cellWidth = spec.pointerKey and 81 or math.max(iw,64)
+    w:SetSize(cellWidth, ih + 18)
     local tex = w:CreateTexture(nil, "ARTWORK")
     tex:SetSize(iw, ih)
     tex:SetPoint("TOP", 0, 0)
@@ -1162,14 +1172,26 @@ local function MakeImage(parent, spec)
     if spec.coords then tex:SetTexCoord(unpack(spec.coords)) end
     w.caption = Text(w, 10, T.muted)
     w.caption:SetPoint("TOP", tex, "BOTTOM", 0, -2)
-    w.caption:SetWidth(math.max(iw, 64))
+    w.caption:SetWidth(cellWidth)
     w.caption:SetJustifyH("CENTER")
+    if spec.pointerKey then
+        w.selection = w:CreateTexture(nil,"BACKGROUND")
+        w.selection:SetAllPoints()
+        w.selection:SetColorTexture(.1,.3,.34,.9)
+        w:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square")
+        w:SetScript("OnClick",function()
+            P().cursorPointer = spec.pointerKey
+            CG:ApplySettings()
+            CG:RefreshSettings()
+        end)
+    end
     function w:Refresh()
+        if spec.pointerKey then self.selection:SetShown(P().cursorPointer==spec.pointerKey) end
         self.caption:SetText(Resolve(spec.label) or "")
     end
     w:Refresh()
     -- Two word names wrap onto a second line, so make room for it
-    w:SetHeight(ih + 6 + math.max(12, w.caption:GetStringHeight()))
+    w:SetHeight(ih + 6 + math.max(spec.pointerKey and 26 or 12, w.caption:GetStringHeight()))
     return w
 end
 
@@ -1221,7 +1243,7 @@ local function MakeCards(parent, spec, width)
         c.text:SetFont(TITLE_FONT, 14, "")
         c.text:SetTextColor(T.text[1], T.text[2], T.text[3])
         c.text:SetPoint("CENTER", 0, item.sub and 7 or 0)
-        c.text:SetText(item.label)
+        c.text:SetText(T8(item.label))
         if item.color then c.text:SetTextColor(item.color[1], item.color[2], item.color[3]) end
         if item.sub then
             c.sub = Text(c, 10, T.muted)
@@ -1284,7 +1306,7 @@ local function MakeTextureGrid(parent, spec, width)
             local fs = Text(t, 10, T.muted)
             fs:SetPoint("CENTER")
             fs:SetJustifyH("CENTER")
-            fs:SetText("None")
+            fs:SetText(T8("None"))
         else
             t.img = t:CreateTexture(nil, "ARTWORK")
             t.img:SetPoint("TOPLEFT", 4, -4)
@@ -1378,6 +1400,7 @@ function Builder:Record(kind, spec)
 end
 
 function Builder:Header(text)
+    text = T8(text)
     if self.lastWasHeader and self.lastHeaderText == text then return end
     self:NewRow()
     if self.y > 0 then self.y = self.y + 6 end
@@ -1419,7 +1442,16 @@ end
 for kind, maker in pairs(MAKERS) do
     Builder[kind] = function(self, spec)
         if spec.hidden and spec.hidden() then return end
-        self:Record(kind, spec)
+        if self.page and (self.page.key == "welcome" or self.page.key == "share"
+            or self.page.key == "profiles") then
+            -- These controls need their neighbouring input fields. Search opens
+            -- the real page rather than constructing a second disconnected form.
+            local page = self.page.key
+            self:Record("Button", { label = spec.label, desc = spec.desc,
+                click = function() CG:OpenSettingsPage(page) end })
+        else
+            self:Record(kind, spec)
+        end
         local half = spec.half
         local width = half and HalfWidth(self) or self.width
         local w = WithDesc(self.child, maker(self.child, spec, width), spec, width)
@@ -1492,6 +1524,10 @@ function Builder:AceOption(root, node, path, h, opts)
     -- The plain description shows under the setting, so there's no tooltip
     local key = path[#path]
     local about = (not (opts and opts.nodesc)) and (DESC[key] or Resolve(node.desc, info)) or nil
+    if about and GetLocale() ~= "enUS" and GetLocale() ~= "enGB" and type(node.desc) == "string" then
+        -- Prefer an existing localized Ace option hint over an English book description.
+        if CG.HasHint(node.desc) then about = node.desc end
+    end
     if type(about) ~= "string" then about = nil end
     local tip = nil
     local disabled = function()
@@ -1540,7 +1576,7 @@ function Builder:AceOption(root, node, path, h, opts)
     elseif t == "description" then
         if node.image then
             return self:Image({ image = Resolve(node.image, info), coords = Resolve(node.imageCoords, info),
-                imageWidth = node.imageWidth, imageHeight = node.imageHeight, label = label })
+                imageWidth = node.imageWidth, imageHeight = node.imageHeight, label = label, pointerKey = node.pointerKey })
         end
         local size = node.fontSize == "medium" and 12 or (node.fontSize == "large" and 14 or 11)
         local text = function() return Resolve(node.name, info) end
@@ -1639,11 +1675,13 @@ local allEntries = {}
 local currentChapter, currentSpell
 local presetUndo, lastPreset
 local EFFECT_BY_ID = {}
-local StartTrial, EndTrial, StopTour, TrialRunning
+local StartTrial, EndTrial, StopTour, TrialRunning, SetPreviewActive
 
 for ci, ch in ipairs(CHAPTERS) do
+    ch.title, ch.blurb = T8(ch.title), T8(ch.blurb)
     chapterIndex[ch.key] = ci
     for _, sp in ipairs(ch.spells) do
+        sp.name = T8(sp.name)
         spellByKey[sp.key] = sp
         chapterOf[sp.key] = ch
     end
@@ -1708,7 +1746,7 @@ end
 -- Picks a profile for each kind of place: the open world, dungeons, raids,
 -- PvP and delves. Zoning in switches to it, zoning out goes back to the
 -- profile you were using. Choosing a preset or a saved look makes a profile
--- for it ("Look: Raid Ready") with your other settings copied over, so the
+-- for it with your other settings copied over, so the
 -- look changes and nothing else does.
 ------------------------------------------------------------
 local SITUATIONS = {
@@ -1719,7 +1757,7 @@ local SITUATIONS = {
     { key = "scenario", name = "Delves & Scenarios", desc = "Delves, scenarios and other small instances." },
 }
 local SITUATION_NAME = {}
-for _, sit in ipairs(SITUATIONS) do SITUATION_NAME[sit.key] = sit.name end
+for _, sit in ipairs(SITUATIONS) do SITUATION_NAME[sit.key] = T8(sit.name) end
 
 local autoSwitching = false
 
@@ -1758,17 +1796,32 @@ local function AutoSwitchEvaluate()
     if not CG.db then return end
     local a = AS()
     if not a.enabled then return end
+    -- Older releases shared generated profiles by display name. Copy once per
+    -- character and retain the old account-wide profile as a migration source.
+    if not a.isolatedLooks then
+        local migrated = {}
+        for _, entry in ipairs(SITUATIONS) do
+            local old = a[entry.key]
+            if old and old:match("^Look: ") and CG.db.profiles[old] then
+                if not migrated[old] then
+                    local name = CG:NewLookName(old:sub(7))
+                    CG.db.profiles[name] = Copy(CG.db.profiles[old])
+                    migrated[old] = name
+                end
+                a[entry.key] = migrated[old]
+            end
+        end
+        a.isolatedLooks = true
+    end
     local sit = CurrentSituation()
     local target = a[sit]
     local cur = CG.db:GetCurrentProfile()
     if target and ProfileExists(target) then
         if cur ~= target then
             if not a.home then a.home = cur end
-            SwitchQuietly(target)
-            -- Logging in later starts from your own profile, then switches again if needed
-            CG.dbChar.char.lastSelectedProfile = a.home
+            if not SwitchQuietly(target) then return end
             if a.announce ~= false then
-                CG:Print(("%s: switched to the %s profile."):format(SITUATION_NAME[sit], target))
+                CG:Print(SITUATION_NAME[sit] .. "  ->  " .. target)
             end
         end
     elseif a.home then
@@ -1777,7 +1830,7 @@ local function AutoSwitchEvaluate()
         if ProfileExists(home) and cur ~= home then
             SwitchQuietly(home)
             if a.announce ~= false then
-                CG:Print(("Back to your %s profile."):format(home))
+                CG:Print(T8("Current profile") .. "  " .. home)
             end
         end
     end
@@ -1794,41 +1847,57 @@ local function AutoSwitchGoHome()
     end
 end
 
--- Makes (or refreshes) a profile that's a copy of your own with a look on top
-local function MakeLookProfile(name, look)
+-- Allocate a short unique account-wide name, even for identical display
+-- names, long localized labels and two characters with the same first name.
+function CG:NewLookName(label)
+    local g, name = G()
+    repeat
+        g.lookSequence = (tonumber(g.lookSequence) or 0) + 1
+        name = "Look #" .. g.lookSequence .. ": " .. label
+        if (strlenutf8 or string.len)(name) > 50 then name = "Look #" .. g.lookSequence end
+    until not ProfileExists(name)
+    return name
+end
+
+local function MakeLookProfile(id, label, look)
     local a = AS()
+    a.generated = a.generated or {}
+    local name = a.generated[id]
     local source = a.home or CG.db:GetCurrentProfile()
-    local back = CG.db:GetCurrentProfile()
-    autoSwitching = true
-    pcall(function()
-        CG.db:SetProfile(name)
-        if source ~= name then CG.db:CopyProfile(source, true) end
+    -- Never replace a live profile or a manually selected home profile.
+    if name and name == CG.db:GetCurrentProfile() and name ~= source then
         local p = CG.db.profile
         for k, v in pairs(look) do p[k] = Copy(v) end
-        CG.db:SetProfile(back)
-    end)
-    autoSwitching = false
-    CG.dbChar.char.lastSelectedProfile = a.home or back
-    CG:ApplySettings()
+        CG:ApplySettings()
+        return name
+    end
+    if not name or name == source or not ProfileExists(name) then
+        name = CG:NewLookName(label)
+    end
+    local p = Copy(CG.db.profiles[source] or CG.db.profile)
+    for k, v in pairs(look) do p[k] = Copy(v) end
+    CG.db.profiles[name] = p
+    a.generated[id] = name
+    return name
 end
 
 local function AutoSwitchValues()
-    local values, order = { ["-"] = "Don't change" }, { "-" }
+    local values, order = { ["-"] = T8("Don't change") }, { "-" }
     local profiles = {}
     for _, n in ipairs(CG.db:GetProfiles()) do profiles[#profiles + 1] = n end
     table.sort(profiles)
     for _, n in ipairs(profiles) do
-        values[n] = "Profile: " .. n
+        values[n] = T8("Profiles") .. " / " .. n
         order[#order + 1] = n
     end
     for _, look in ipairs(G().myLooks or {}) do
         local k = "look:" .. look.id
-        values[k] = "My Look: " .. look.name
+        values[k] = T8("My Looks") .. " / " .. look.name
         order[#order + 1] = k
     end
     for _, pr in ipairs(CG.presets and CG.presets.list or {}) do
         local k = "preset:" .. pr.id
-        values[k] = "Preset: " .. pr.name
+        values[k] = T8("Preset") .. " / " .. T8(pr.name)
         order[#order + 1] = k
     end
     return values, order
@@ -1842,17 +1911,13 @@ local function AutoSwitchSet(sit, v)
         local id = v:sub(8)
         local look, pr = CG.presets.look(id)
         if look then
-            local name = "Look: " .. pr.name
-            MakeLookProfile(name, look)
-            a[sit] = name
+            a[sit] = MakeLookProfile(v, pr.name, look)
         end
     elseif v:find("^look:") then
         local id = v:sub(6)
         for _, look in ipairs(G().myLooks or {}) do
             if look.id == id then
-                local name = "Look: " .. look.name
-                MakeLookProfile(name, LookFromValues(look.values))
-                a[sit] = name
+                a[sit] = MakeLookProfile(v, look.name, LookFromValues(look.values))
             end
         end
     else
@@ -1885,14 +1950,17 @@ end)
 ------------------------------------------------------------
 local CUSTOM = {}
 
+CUSTOM.collections = CG.collections.Page
 CUSTOM.glow = function(b)
     local main = MainTable()
-    b:Header("Shape")
+    b:Header("Legacy shapes")
+    b:Button({label="Open Collections", click=function() CG:OpenSettingsPage("collections") end})
     b:Desc("Click a shape to use it. Each one is shown in your current glow color. None turns the glow off, for when you only want the outline, a custom pointer or other effects.")
     b:TextureGrid({
         dbKey = "texture",
         get = function() return P().texture end,
         set = function(v)
+            P().collection = "Legacy"
             P().texture = v
             S().ApplyMainTexture()
         end })
@@ -1945,26 +2013,29 @@ local function MakePresetRow(parent, pr, width)
     name:SetFont(TITLE_FONT, 16, "")
     name:SetTextColor(T.text[1], T.text[2], T.text[3])
     name:SetPoint("TOPLEFT", 16, -8)
-    name:SetText(pr.name)
+    name:SetWidth(width - (pr.mine and 300 or 266))
+    name:SetJustifyH("LEFT")
+    name:SetWordWrap(true)
+    name:SetText(pr.mine and pr.name or T8(pr.name))
     local using = Text(row, 11, T.on)
     using:SetPoint("LEFT", name, "RIGHT", 8, 0)
-    using:SetText("In use")
-    local btnW = pr.mine and 64 or 74
+    using:SetText(T8("In use"))
+    local btnW = pr.mine and 70 or 86
     local textW = width - 16 - btnW * (pr.mine and 3 or 2) - 30
     local about = Text(row, 11, T.muted)
     about:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -4)
     about:SetWidth(textW)
     about:SetJustifyV("TOP")
     about:SetWordWrap(true)
-    about:SetText(pr.desc)
-    row:SetSize(width, math.max(58, 8 + 18 + 4 + about:GetStringHeight() + 10))
+    about:SetText(pr.mine and pr.desc or T8(pr.desc))
+    row:SetSize(width, math.max(58, 8 + math.max(18, name:GetStringHeight()) + 4 + about:GetStringHeight() + 10))
     local use = MakeButton(row, { label = "Use It", primary = true,
         click = function() PresetUse(pr) end }, btnW)
     use:SetPoint("RIGHT", -8, 0)
     use:Refresh()
     if pr.mine then
         local del = MakeButton(row, { label = "Delete",
-            confirm = ("Delete your saved look %s?"):format(pr.name),
+            confirm = T8("Delete saved look?") .. "  " .. pr.name,
             click = function() DeleteMyLook(pr) end }, btnW)
         del:SetPoint("RIGHT", use, "LEFT", -6, 0)
         del:Refresh()
@@ -1985,6 +2056,44 @@ local function MakePresetRow(parent, pr, width)
     end
     row:Refresh()
     return row
+end
+
+CUSTOM.welcome = function(b)
+    local choices, order, selected = {}, { "minimal", "raid", "hivis", "calm" }, "raid"
+    for _, pr in ipairs(CG.presets.list) do choices[pr.id] = pr end
+    local values = {}
+    for _, id in ipairs(order) do values[id] = T8(choices[id].name) end
+    b:Header("1. Choose a look")
+    b:Dropdown({ label = "Preset", values = values, order = order,
+        get = function() return selected end,
+        set = function(v) EndTrial(); selected = v end })
+    b:Button({ label = "Preview", primary = true,
+        click = function() PresetPreview(choices[selected]) end })
+    b:Header("2. Choose visibility")
+    local modes = { "enabledAlways", "enabledAlwaysOnCursor", "enabledInCombat", "disabled" }
+    local mode
+    CG.ResetSetup = function() mode = nil end
+    b:Dropdown({ label = "Operation Mode", order = modes, dbKey = "operationMode",
+        values = MainTable().args.general.args.operationMode.values,
+        get = function() return mode or P().operationMode end,
+        set = function(v) mode = v end })
+    b:Header("3. Save to this profile")
+    b:Desc(function() return T8("Current profile") .. "  " .. CG.db:GetCurrentProfile() end)
+    b:Button({ label = "Apply", primary = true, half = true,
+        click = function()
+            StopTour()
+            EndTrial()
+            if mode then P().operationMode = mode end
+            mode = nil
+            PresetUse(choices[selected])
+            CG:OpenSettingsPage("glow")
+        end })
+    b:Button({ label = "Skip", half = true,
+        click = function() StopTour(); EndTrial(); mode = nil; win:Hide() end })
+    b:Button({ label = "All presets", click = function()
+        EndTrial()
+        CG:OpenSettingsPage("p_clean")
+    end })
 end
 
 CUSTOM.presetGroup = function(b, sp)
@@ -2025,15 +2134,15 @@ local function SaveMyLook(name)
         entry.name = name
         entry.values = SnapshotLook()
         entry.swatch = Copy(P().color)
-        entry.desc = "Saved " .. (date and date("%b %d, %Y") or "")
+        entry.desc = T8("Saved") .. "  " .. (date and date("%Y-%m-%d") or "")
         if not existing then list[#list + 1] = entry end
         lastPreset = name
-        CG:Print(("Saved your look as %s."):format(name))
+        CG:Print(T8("Saved") .. "  " .. name)
         RebuildSpellPage("p_mine")
     end
     for _, look in ipairs(list) do
         if look.name == name then
-            Confirm(("You already have a look called %s. Replace it with your current look?"):format(name), function() save(look) end)
+            Confirm(T8("Replace saved look?") .. "  " .. name, function() save(look) end)
             return
         end
     end
@@ -2065,7 +2174,7 @@ CUSTOM.myLooks = function(b, sp)
     if #list == 0 then
         b:Desc("|cff7a1a0aNothing saved yet.|r Your saved looks show up here with Preview, Use It and Delete.", 12)
     else
-        b:Header("Saved Looks")
+        b:Header("My Looks")
         for _, look in ipairs(list) do
             look.mine = true
             b:Record("Button", { label = "Use my " .. look.name .. " look", desc = look.desc,
@@ -2093,7 +2202,7 @@ CUSTOM.autoSwitch = function(b)
         return ("|cff7a1a0aRight now:|r %s, using the %s profile."):format(SITUATION_NAME[sit], CG.db:GetCurrentProfile())
     end, 12)
     b:Header("Which Look Where")
-    b:Desc("Pick a preset or one of your saved looks, and CursorGlow makes a profile for it called Look: and the name, with your other settings copied over. Or pick a profile you've set up yourself. Don't Change keeps whatever you were using.", 11)
+    b:Desc("Pick a preset or one of your saved looks, and CursorGlow makes a separate numbered profile for this character with your other settings copied over. Or pick a profile you've set up yourself. Don't Change keeps whatever you were using.", 11)
     for _, sit in ipairs(SITUATIONS) do
         b:Dropdown({ label = sit.name, full = true, disabled = off, desc = sit.desc,
             values = function() return (AutoSwitchValues()) end,
@@ -2103,32 +2212,142 @@ CUSTOM.autoSwitch = function(b)
     end
 end
 
+CUSTOM.diagnostics = function(b)
+    b:Header("Session Diagnostics")
+    b:Toggle({ label = "Count updates", full = true,
+        desc = "Track update rates for this session. Use /cgperf to print a report or /cgperf reset to restart counting.",
+        get = function() return CG.perf ~= nil end,
+        set = function(on) CG.engine.Diagnostics(on and "on" or "off") end })
+    b:Button({ label = "Print Report", half = true,
+        click = function() CG.engine.Diagnostics("") end })
+    b:Button({ label = "Reset Counters", half = true,
+        click = function() CG.engine.Diagnostics("reset") end })
+end
+
+local function FormatChange(v)
+    if type(v) == "boolean" then return T8(v and "On" or "Off") end
+    if type(v) == "table" then
+        local parts = {}
+        for i, x in ipairs(v) do parts[i] = ("%.6g"):format(x) end
+        return table.concat(parts, ", ")
+    end
+    if type(v) == "number" then return ("%.6g"):format(v) end
+    return tostring(v)
+end
+
+function CG:ReviewLook(text)
+    local values, skipped = self:InspectLook(text)
+    if not values then return nil, self:ImportMessage() end
+    local changes, visual, labels = {}, {}, {}
+    for _, e in ipairs(allEntries) do
+        if e.spec.dbKey then labels[e.spec.dbKey] = Resolve(e.spec.label) end
+    end
+    for k, v in pairs(values) do
+        local before, after = FormatChange(P()[k]), FormatChange(v)
+        if before ~= after then
+            local label = labels[k] or ""
+            changes[#changes + 1] = (label ~= "" and label .. " [" .. k .. "]" or k) .. "  " .. before .. " -> " .. after
+        end
+        -- Try the decorative settings only. No hardware, events or game modes.
+        if self.presets.isPresetKey(k) then visual[k] = v end
+    end
+    table.sort(changes)
+    local summary = T8("Current profile") .. "  " .. self.db:GetCurrentProfile()
+        .. "\n" .. T8("Changes") .. "  " .. #changes .. "     " .. T8("Skipped") .. "  " .. skipped
+    return { profile = P(), text = text, visual = visual, count = #changes,
+        report = summary .. "\n" .. table.concat(changes, "\n") }
+end
+
 CUSTOM.share = function(b)
-    local exportBox, importBox
-    b:Header("Copy Your Look")
-    b:Button({ label = "Write My Share String", half = true, primary = true,
-        desc = "Fills the box below with your look. Click in the box, then press Ctrl+C to copy it.",
+    local input, output, report, review
+    local function ready()
+        return review and review.profile == P() and review.text == input:GetValue() and review.count > 0
+    end
+    local function invalidate()
+        if TrialRunning and TrialRunning("import") then EndTrial() end
+        review = nil
+        if report then report:SetValue("") end
+    end
+    CG.ClearReview = invalidate
+    b:Header("Import")
+    input = b:TextArea({ label = "Paste a share string", height = 56 })
+    input.box:SetScript("OnTextChanged", function()
+        if review then invalidate(); Refresh() end
+    end)
+    b:Button({ label = "Review changes", primary = true, half = true, click = function()
+        StopTour()
+        EndTrial()
+        local err
+        review, err = CG:ReviewLook(input:GetValue())
+        report:SetValue(review and review.report or err)
+    end })
+    b:Button({ label = function() return TrialRunning("import") and "Stop" or "Preview" end,
+        half = true, disabled = function() return not ready() or not next(review.visual) end,
         click = function()
-            if CG.ExportLook then
-                exportBox:SetValue(CG:ExportLook())
-                exportBox.box:SetFocus()
-            end
+            if not ready() then return end
+            StopTour()
+            if TrialRunning("import") then EndTrial(); return end
+            CG:PreviewImport(review.visual)
         end })
-    b:NewRow()
-    exportBox = b:TextArea({ label = "Your Share String", height = 64, readOnly = true })
-    b:Header("Use Someone Else's Look")
-    importBox = b:TextArea({ label = "Paste a Share String here (Ctrl+V)", height = 64 })
-    b:Button({ label = "Use This Look", half = true, confirm = "This replaces your current look. Continue?",
-        desc = "Replaces the look in your current profile. Make a new profile first if you want to keep yours.",
+    report = b:TextArea({ label = "Changes", height = 112, readOnly = true })
+    b:Desc("Preview shows the glow and trails for 10 seconds. Apply includes all listed changes.", 11)
+    b:Button({ label = "Apply", half = true, primary = true, disabled = function() return not ready() end,
         click = function()
-            if not CG.ImportLook then return end
-            if CG:ImportLook(importBox:GetValue()) then
-                CG:Print("Look imported.")
-                importBox:SetValue("")
-            else
-                CG:Print("That string couldn't be imported. Make sure you copied all of it. Share strings start with CG1:")
-            end
+            if not ready() then return end
+            local checked = review
+            Confirm(T8("Apply changes?") .. "  " .. CG.db:GetCurrentProfile(), function()
+                if checked ~= review or not ready() then return end
+                EndTrial()
+                local current = CG:ReviewLook(checked.text)
+                if not current or current.report ~= checked.report then
+                    invalidate()
+                    report:SetValue(T8("Review changes"))
+                elseif CG:ImportLook(checked.text) then
+                    invalidate()
+                    input:SetValue("")
+                    CG:Print(CG:ImportMessage())
+                else
+                    report:SetValue(CG:ImportMessage())
+                end
+                Refresh()
+            end)
         end })
+    b:Button({ label = "Undo Import", half = true,
+        disabled = function() return not CG:CanUndoImport() end,
+        click = function()
+            local profile = P()
+            Confirm(T8("Undo the last import?") .. "  " .. CG.db:GetCurrentProfile() .. "\n" .. T8("Undo restores the imported fields, including later edits."), function()
+                if P() == profile and CG:UndoImport() then
+                    invalidate()
+                    CG:Print(T8("Saved settings restored."))
+                    Refresh()
+                end
+            end)
+        end })
+    b:Desc("Undo keeps five imports per profile until reload or logout.", 11)
+    b:Header("Export")
+    b:Button({ label = "Create share string", click = function()
+        StopTour()
+        EndTrial()
+        output:SetValue(CG:ExportLook())
+        output.box:SetFocus()
+    end })
+    output = b:TextArea({ label = "Ctrl+C", height = 64, readOnly = true })
+end
+
+function CG:MakeProfile(name, duplicate)
+    name = strtrim(name or "")
+    if name == "" or (strlenutf8 or string.len)(name) > 50 or name:find("[|%c]")
+        or name == "Global" or name:match("^preset:") or name:match("^look:") or name == "-" then
+        return false, T8("Invalid profile name")
+    end
+    if G().profileEnabled then return false, T8("Disable Global Profile first") end
+    if ProfileExists(name) then return false, T8("Profile already exists") end
+    StopTour()
+    EndTrial()
+    if duplicate then self.db.profiles[name] = Copy(P()) end
+    self:SwitchProfile(false, name)
+    return true
 end
 
 CUSTOM.profiles = function(b)
@@ -2146,31 +2365,34 @@ CUSTOM.profiles = function(b)
         end
         return v
     end
-    b:Desc(function() return "|cff7a1a0aYou're using:|r " .. db:GetCurrentProfile() end, 13)
+    b:Desc(function() return T8("Current profile") .. "  " .. db:GetCurrentProfile() end, 13)
     b:AceNode(main, { "general", "globalProfileEnabled" }, { full = true })
-    b:Dropdown({ label = "Switch Profile", values = ProfileValues,
-        desc = "Pick which saved setup to use on this character.",
+    local function globalOn() return G().profileEnabled end
+    b:Desc("Turn off Global Profile to select a personal profile.", 11)
+    b:Dropdown({ label = "Switch Profile", values = ProfileValues, disabled = globalOn,
         get = function() return db:GetCurrentProfile() end,
-        set = function(v) db:SetProfile(v) end })
-    b:Header("Make a New One")
+        set = function(v) if not globalOn() then CG:SwitchProfile(false, v) end end })
+    b:Header("New profile")
     local newName = ""
-    b:Input({ label = "New Profile Name", half = true, desc = "Type a name, then click Create and Switch.",
+    local field = b:Input({ label = "New Profile Name", disabled = globalOn,
         get = function() return newName end,
         set = function(v) newName = strtrim(v or "") end })
-    b:Button({ label = "Create and Switch", half = true,
-        desc = "Makes a fresh profile with the default look and switches to it.",
-        click = function()
-            if newName ~= "" then
-                db:SetProfile(newName)
-                newName = ""
-            end
-        end })
+    local function create(duplicate)
+        local box = field.box
+        local ok, msg = CG:MakeProfile(box:GetText(), duplicate)
+        if ok then newName = ""; box:SetText(""); box:ClearFocus() else CG:Print(msg) end
+    end
+    b:Button({ label = "Create and Switch", half = true, disabled = globalOn, click = function() create(false) end })
+    b:Button({ label = "Duplicate current", half = true, disabled = globalOn, click = function() create(true) end })
     b:Header("Copy, Delete or Reset")
     b:Dropdown({ label = "Copy Settings From", half = true, values = OtherProfiles,
         desc = "Copies every setting from another profile into this one.",
         get = function() return nil end,
         set = function(v)
-            Confirm(("Copy every setting from %s into %s?"):format(v, db:GetCurrentProfile()), function()
+            local target = P()
+            Confirm(T8("Copy settings?") .. "  " .. v .. " -> " .. db:GetCurrentProfile(), function()
+                if target ~= P() or not ProfileExists(v) then return end
+                EndTrial()
                 db:CopyProfile(v)
                 Refresh()
             end)
@@ -2179,14 +2401,26 @@ CUSTOM.profiles = function(b)
         desc = "Removes a profile you don't use any more. This can't be undone.",
         get = function() return nil end,
         set = function(v)
-            Confirm(("Delete the profile %s? This cannot be undone."):format(v), function()
+            Confirm(T8("Permanently delete this profile?") .. "  " .. v, function()
+                if not ProfileExists(v) or v == db:GetCurrentProfile() then return end
                 db:DeleteProfile(v)
+                local a = AS()
+                for _, sit in ipairs(SITUATIONS) do
+                    if a[sit.key] == v then a[sit.key] = nil end
+                end
+                if a.home == v then a.home = nil end
+                for id, name in pairs(a.generated or {}) do
+                    if name == v then a.generated[id] = nil end
+                end
                 Refresh()
             end)
         end })
-    b:Button({ label = "Reset This Profile", half = true, confirm = "Reset every setting in this profile to the defaults?",
-        desc = "Puts every setting in this profile back to how CursorGlow first came.",
-        click = function() db:ResetProfile() end })
+    b:Button({ label = "Reset This Profile", click = function()
+        local target = P()
+        Confirm(T8("Reset this profile?") .. "  " .. db:GetCurrentProfile(), function()
+            if P() == target then EndTrial(); db:ResetProfile(); Refresh() end
+        end)
+    end })
 end
 
 ------------------------------------------------------------
@@ -2268,6 +2502,8 @@ local function SpellIcon(parent, size)
     f.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
     Border(f, T.gold)
     function f:SetSpell(path, active)
+        if self.lastPath == path and self.lastActive == active then return end
+        self.lastPath, self.lastActive = path, active
         self.icon:SetTexture(SafeIcon(path))
         if self.icon.SetDesaturated then self.icon:SetDesaturated(active == false) end
         self.icon:SetAlpha(active == false and 0.75 or 1)
@@ -2277,11 +2513,11 @@ local function SpellIcon(parent, size)
 end
 
 local function StatusText(sp)
-    if sp.statusText then return sp.statusText(), T.muted end
+    if sp.statusText then return T8(sp.statusText()), T.muted end
     local on = SpellActive(sp)
     if on == nil then return "", T.muted end
-    if on then return "Active", T.on end
-    return "Not active", T.muted
+    if on then return T8("Active"), T.on end
+    return T8("Not active"), T.muted
 end
 
 ------------------------------------------------------------
@@ -2451,9 +2687,9 @@ local function BuildSpellPage(sp)
         b:Desc("Nothing else to set for this one. Use the switch above to turn it on or off.", 12)
     end
     if #resetKeys > 0 then
-        b:Header("Start Over")
-        b:Button({ label = "Reset " .. sp.name, half = true,
-            confirm = ("Put every setting on the %s page back to its default?"):format(sp.name),
+        b:Header("Reset")
+        b:Button({ label = T8("Reset") .. " " .. sp.name, half = true,
+            confirm = T8("Reset these settings?") .. "  " .. sp.name,
             desc = "Puts every setting on this page back to its default. Nothing on any other page changes.",
             click = function()
                 EndTrial()
@@ -2500,7 +2736,8 @@ local function EntryText(e)
     local label = Resolve(e.spec.label) or ""
     local desc = Resolve(e.spec.desc) or ""
     local sp = e.spell
-    return (label .. " " .. desc .. " " .. (e.header or "") .. " " .. (sp and sp.name or "")):lower()
+    local text = label .. " " .. desc .. " " .. (e.header or "") .. " " .. (sp and sp.name or "")
+    return (strlower or string.lower)(text)
 end
 
 local function SearchHead(sp)
@@ -2518,7 +2755,7 @@ local function SearchHead(sp)
     fs:SetText(sp.name)
     local go = Text(h, 11, T.muted)
     go:SetPoint("RIGHT", 0, 0)
-    go:SetText("Open page >")
+    go:SetText(T8("Open page >"))
     h:SetScript("OnClick", function()
         win.search:SetText("")
         ShowSpell(sp.key)
@@ -2530,7 +2767,7 @@ local function SearchHead(sp)
 end
 
 local function RunSearch(query)
-    query = (query or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    query = (strlower or string.lower)(query or ""):gsub("^%s+", ""):gsub("%s+$", "")
     if #query < 2 then
         if searchPage:IsShown() then ShowSpell(currentSpell or "glow") end
         return
@@ -2570,12 +2807,12 @@ local function RunSearch(query)
     if not searchPage.empty then searchPage.empty = MakeDesc(child, "", CONTENT_W, 13) end
     searchPage.empty:Hide()
     if count == 0 then
-        searchPage.empty.text:SetText("Nothing in the book matches \"" .. query .. "\". Try a shorter word, like glow, tail, color or size.")
+        searchPage.empty.text:SetText(T8("No matches") .. "  " .. query)
         place(searchPage.empty)
     end
     searchPage.body.height = y + 10
     child:SetHeight(searchPage.body.height)
-    searchPage.title:SetText(("Search: %d result%s"):format(count, count == 1 and "" or "s"))
+    searchPage.title:SetText(T8("Search results") .. "  " .. count)
     function searchPage:RefreshAll()
         for _, w in ipairs(shown) do
             if w.Refresh then w:Refresh() end
@@ -2598,7 +2835,7 @@ local function BuildSearchPage()
     pg.title:SetPoint("TOPLEFT", 0, 0)
     local sub = Text(pg, 12, T.muted)
     sub:SetPoint("TOPLEFT", pg.title, "BOTTOMLEFT", 0, -4)
-    sub:SetText("Change any setting right here, or open its page.")
+    sub:SetText(T8("Change any setting right here, or open its page."))
     pg.body = MakeScroll(pg)
     pg.body:SetPoint("TOPLEFT", 0, -60)
     pg.body:SetPoint("BOTTOMRIGHT", 0, 0)
@@ -2619,23 +2856,30 @@ local function RefreshSlots()
     for i, slot in ipairs(slotButtons) do
         local sp = ch.spells[i]
         if sp then
+            local changed = slot.spell ~= sp
             slot.spell = sp
             local active = SpellActive(sp)
             slot.iconFrame:SetSpell(sp.icon, active)
-            slot.name:SetText(sp.name)
+            if changed then slot.name:SetText(sp.name) end
             local text, color = StatusText(sp)
             slot.status:SetText(text)
             slot.status:SetTextColor(color[1], color[2], color[3])
-            slot.name:ClearAllPoints()
-            if text == "" then
-                slot.name:SetPoint("LEFT", slot.iconFrame, "RIGHT", 9, 0)
-            else
-                slot.name:SetPoint("TOPLEFT", slot.iconFrame, "TOPRIGHT", 9, -5)
+            if changed or slot.hasStatus ~= (text ~= "") then
+                slot.hasStatus = text ~= ""
+                slot.name:ClearAllPoints()
+                if text == "" then
+                    slot.name:SetPoint("LEFT", slot.iconFrame, "RIGHT", 9, 0)
+                else
+                    slot.name:SetPoint("TOPLEFT", slot.iconFrame, "TOPRIGHT", 9, -5)
+                end
+                slot.name:SetPoint("RIGHT", slot, "RIGHT", -4, 0)
             end
-            slot.name:SetPoint("RIGHT", slot, "RIGHT", -4, 0)
             local sel = sp.key == currentSpell and not (searchPage and searchPage:IsShown())
-            slot.sel:SetShown(sel)
-            SetBorderColor(slot, sel and T.accent or { 0, 0, 0, 0 })
+            if changed or slot.wasSelected ~= sel then
+                slot.wasSelected = sel
+                slot.sel:SetShown(sel)
+                SetBorderColor(slot, sel and T.accent or { 0, 0, 0, 0 })
+            end
             slot:Show()
         else
             slot.spell = nil
@@ -2654,7 +2898,7 @@ local function ShowChapter(key)
     win.slotGrid:SetPoint("TOPLEFT", win.leftPage, "TOPLEFT", INSET, -100 - (4 - rows) * (SLOT_H + SLOT_GAP) / 2)
     win.chapterTitle:SetText(ch.title)
     win.chapterBlurb:SetText(ch.blurb)
-    win.pageNum:SetText(("Chapter %d of %d"):format(ci, #CHAPTERS))
+    win.pageNum:SetText(T8("Chapter %d of %d"):format(ci, #CHAPTERS))
     win.prevButton:SetAlpha(ci > 1 and 1 or 0.35)
     win.nextButton:SetAlpha(ci < #CHAPTERS and 1 or 0.35)
     for k, tab in pairs(tabButtons) do
@@ -2773,9 +3017,15 @@ local function PreviewCursorFn()
     return preview.x, preview.y
 end
 
-local function SetPreviewActive(on)
+SetPreviewActive = function(on)
     preview.active = on and true or false
     CG.PreviewCursor = on and PreviewCursorFn or nil
+end
+
+function CG:PreviewImport(values)
+    preview.mode = "auto"
+    SetPreviewActive(true)
+    StartTrial({ id = "import", label = T8("Preview"), time = 10, motion = "loop", set = Copy(values) })
 end
 
 local function Burst() S().TriggerExplosion() end
@@ -2855,6 +3105,7 @@ local EFFECTS = {
       set = { mouseoverEnabled = true, mouseoverHostileOn = true, mouseoverNeutralOn = true, mouseoverFriendlyOn = true },
       tick = function(t)
           local kind = MOUSEOVER_KINDS[math.floor(t / 2) % 3 + 1]
+          if CG.previewMouseover ~= kind then CG.engine.Wake() end
           CG.previewMouseover = kind
           trial.note = "Over: " .. MOUSEOVER_NAMES[kind]
       end,
@@ -2931,7 +3182,7 @@ PresetUse = function(pr)
         for k, v in pairs(LookFromValues(pr.values)) do p[k] = Copy(v) end
         CG:ApplySettings()
         NotifyModules()
-        CG:Print("Using your " .. pr.name .. " look.")
+        CG:Print(T8("In use") .. "  " .. pr.name)
     else
         CG.presets.apply(pr.id)
     end
@@ -2993,6 +3244,7 @@ StartTrial = function(def, seconds)
         trial.reshake = trial.started + 2.6
     end
     if def.start then pcall(def.start) end
+    CG.engine.Wake()
     if win and win.OnTrialChanged then win.OnTrialChanged() end
 end
 
@@ -3098,14 +3350,14 @@ local function UpdateStageHint()
     local def = trial.def
     if def then
         local left = math.max(0, math.ceil(trial.ends - now))
-        local text = def.label
+        local text = T8(def.label)
         if trial.note then text = text .. ": " .. trial.note end
         if def.hint then text = text .. ". " .. def.hint end
         win.stageHint:SetText(("%s  (%ds)"):format(text, left))
     elseif preview.mode == "mouse" then
-        win.stageHint:SetText("Your glow is back on your mouse")
+        win.stageHint:SetText(T8("Your glow is back on your mouse"))
     else
-        win.stageHint:SetText("Your glow, live. Changes show right away.")
+        win.stageHint:SetText(T8("Your glow, live. Changes show right away."))
     end
 end
 
@@ -3114,10 +3366,10 @@ local function BuildScryingPool(left, top)
     label:SetFont(TITLE_FONT, 16, "")
     label:SetTextColor(T.accent[1], T.accent[2], T.accent[3])
     label:SetPoint("TOPLEFT", INSET, top)
-    label:SetText("Scrying Pool")
+    label:SetText(T8("Scrying Pool"))
     local sub = Text(left, 11, T.muted)
     sub:SetPoint("LEFT", label, "RIGHT", 10, -1)
-    sub:SetText("A ghost cursor wears your glow here")
+    sub:SetText(T8("A ghost cursor wears your glow here"))
 
     local stage = CreateFrame("Frame", nil, left)
     stage:SetPoint("TOPLEFT", INSET, top - 24)
@@ -3242,7 +3494,7 @@ local function BuildWindow()
     subtitle:SetFont(TITLE_FONT, 15, "")
     subtitle:SetTextColor(0.75, 0.6, 0.38)
     subtitle:SetPoint("LEFT", titleFS, "RIGHT", 10, -2)
-    subtitle:SetText("Spellbook")
+    subtitle:SetText(T8("Spellbook"))
     win.note = win:CreateFontString(nil, "OVERLAY")
     win.note:SetFont(BODY_FONT, 12, "")
     win.note:SetTextColor(0.95, 0.85, 0.6)
@@ -3275,7 +3527,7 @@ local function BuildWindow()
     Border(search, T.gold)
     local placeholder = Text(search, 12, T.muted)
     placeholder:SetPoint("LEFT", 8, 0)
-    placeholder:SetText("Search the book")
+    placeholder:SetText(T8("Search the book"))
     search:SetScript("OnEscapePressed", function(self)
         self:SetText("")
         self:ClearFocus()
@@ -3409,25 +3661,27 @@ local function BuildWindow()
         CG.previewForce = nil
         S().UpdateAddonVisibility()
         Menu.Close()
+        if CG.ResetSetup then CG.ResetSetup() end
         win.note:SetText("")
     end)
 
-    -- Keep the open page in sync with changes made elsewhere (presets,
-    -- imports, slash commands, the minimap button)
-    local since = 0
+    -- Edits refresh directly. Coalesce slider and module notifications and
+    -- keep a slow fallback for values changed outside the book.
+    local since, hintTime = 0, 0
+    CG.engine.OnRefresh(function()
+        if win:IsShown() then win.needsRefresh = true end
+    end)
     win:SetScript("OnUpdate", function(_, elapsed)
         TickTrial(elapsed)
         if preview.active then StepPreview(elapsed) end
-        since = since + elapsed
-        if since < 0.5 then return end
-        since = 0
-        UpdateStageHint()
-        if searchPage:IsShown() then
-            searchPage:RefreshAll()
-        elseif currentSpell and spellPages[currentSpell] then
-            spellPages[currentSpell]:RefreshAll()
+        since, hintTime = since + elapsed, hintTime + elapsed
+        if hintTime >= 0.5 then
+            hintTime = 0
+            UpdateStageHint()
         end
-        RefreshSlots()
+        if since < 3 and not (win.needsRefresh and since >= 0.1) then return end
+        since = 0
+        CG:RefreshSettings()
         if win.modeCards then win.modeCards:Refresh() end
         if win.tourButton then win.tourButton:Refresh() end
     end)
@@ -3440,6 +3694,8 @@ end
 
 function CG:RefreshSettings()
     if not win or not win:IsShown() then return end
+    win.needsRefresh = nil
+    if CG.perf then CG.perf.refresh = CG.perf.refresh + 1 end
     if searchPage:IsShown() then
         searchPage:RefreshAll()
     elseif currentSpell and spellPages[currentSpell] then
@@ -3453,35 +3709,13 @@ end
 -- Shows once per update, on the first login after it, and waits until
 -- you are out of combat and out of battlegrounds and arenas.
 ------------------------------------------------------------
-local WHATS_NEW_ID = "8.6"
+local WHATS_NEW_ID = "9.0.0-Alpha3"
 local WHATS_NEW = {
-    { title = "The CursorGlow Spellbook",
-      body = "Settings are now a spellbook. Every effect is a spell on its own page that tells you what it does in plain words, and every option has a description right under it.",
-      page = "glow" },
-    { title = "43 Presets",
-      body = "Ready made looks in five groups: Clean & Subtle, Elemental, a look for every class, Fun & Wacky, and Easy to See. Preview any of them before you keep it.",
-      page = "p_clean" },
-    { title = "Elemental Pointers",
-      body = "Six new hand painted pointers to go with the gauntlets: Frost Shard, Phoenix Quill, Fel Bone Spike, Arcane Scepter, Wildwood Staff and Void Rune Blade.",
-      page = "pointer" },
-    { title = "Auto Switch",
-      body = "Pick a look for the open world, dungeons, raids, PvP and delves, and CursorGlow changes on its own as you zone in and out. Flashy in town, clean in raids.",
-      page = "autoswitch" },
-    { title = "My Looks",
-      body = "Save your own setups under a name and switch between them like presets. Saved looks work on every character.",
-      page = "p_mine" },
-    { title = "Try Any Effect",
-      body = "Each spell has a Try It button that shows the effect in the scrying pool for a few seconds, even if it's turned off. Play Every Effect runs through all of them.",
-      page = "bolt" },
-    { title = "Search the Book",
-      body = "Type in the search box at the top to find any setting, change it right from the results, or jump to its page.",
-      page = "glow" },
-    { title = "Custom Cursor",
-      body = "Replace the game's glove with hand painted gauntlets. Match My Class picks one for your class, and the pointer can change when you point at enemies, loot, ore and NPCs.",
-      page = "pointer" },
-    { title = "Presets and Share Strings",
-      body = "One click looks to start from, and a share string so you can post your look and use other people's.",
-      page = "presets" },
+    { title = "Ring pointers", body = "Replace the glove with any of ten rings. Click at the center.", page = "pointer" },
+    { title = "Clickable gallery", body = "Select a gauntlet, elemental pointer or ring from its picture.", page = "pointer" },
+    { title = "Ring effects", body = "Tune light, motion, sparks, trails and click waves.", page = "collections" },
+    { title = "Effects budget", body = "Switch between Economy, Balanced and Ultra.", page = "collections" },
+    { title = "Legacy", body = "Choose a classic shape to restore the original glow and tail.", page = "glow" },
 }
 
 local whatsNew
@@ -3518,7 +3752,7 @@ local function BuildWhatsNew()
         or (GetAddOnMetadata and GetAddOnMetadata("CursorGlow", "Version")) or WHATS_NEW_ID
     local sub = Text(f, 11, { 0.85, 0.72, 0.5, 1 })
     sub:SetPoint("TOPLEFT", whatsNewTitleFS, "BOTTOMLEFT", 0, -2)
-    sub:SetText("Version " .. version .. ". Click Show Me to open that page.")
+    sub:SetText("CursorGlow  " .. version .. "     /cgnew")
 
     local close = CreateFrame("Button", nil, f)
     close:SetSize(24, 24)
@@ -3553,13 +3787,13 @@ local function BuildWhatsNew()
         head:SetFont(TITLE_FONT, 16, "")
         head:SetTextColor(T.text[1], T.text[2], T.text[3])
         head:SetPoint("TOPLEFT", 14, -10)
-        head:SetText(item.title)
+        head:SetText(T8(item.title))
         local body = Text(card, 12, T.muted)
         body:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -6)
         body:SetWidth(innerW - 130)
         body:SetJustifyV("TOP")
         body:SetWordWrap(true)
-        body:SetText(item.body)
+        body:SetText(T8(item.body))
         local h = math.max(54, 10 + 18 + 6 + body:GetStringHeight() + 12)
         card:SetHeight(h)
         card:SetPoint("TOPLEFT", 0, -y)
@@ -3643,11 +3877,7 @@ end
 
 -- First run: open on Home with a welcome line, once per account
 function CG:ShowWelcome()
-    if not self.db then return end
-    if not win then BuildWindow() end
-    currentSpell = "presets"
-    if win:IsShown() then ShowSpell("presets") else win:Show() end
-    win.note:SetText("Welcome! Pick a preset to get started, then turn the pages to explore.")
+    self:OpenSettingsPage("welcome")
 end
 
 function CG:IsSettingsShown()
@@ -3670,12 +3900,23 @@ watcher:RegisterEvent("PLAYER_LOGIN")
 watcher:SetScript("OnEvent", function()
     if not CG.db then return end
     local owner = {}
-    local function refresh() CG:RefreshSettings() end
+    local function refresh(event)
+        if CG.ClearReview then CG.ClearReview() end
+        if CG.ResetSetup then CG.ResetSetup() end
+        presetUndo, lastPreset = nil, nil
+        if event ~= "OnProfileChanged" then CG:ClearImportHistory() end
+        CG:RefreshSettings()
+    end
+    CG.db.RegisterCallback(owner, "OnProfileShutdown", function()
+        StopTour()
+        EndTrial()
+    end)
     CG.db.RegisterCallback(owner, "OnProfileChanged", refresh)
     CG.db.RegisterCallback(owner, "OnProfileCopied", refresh)
     CG.db.RegisterCallback(owner, "OnProfileReset", refresh)
     watcher:UnregisterAllEvents()
 
+    CG:RegisterChatCommand("cgsetup", function() CG:ShowWelcome() end)
     CG:RegisterChatCommand("cgnew", function() CG:ShowWhatsNew() end)
 
     local g = G()

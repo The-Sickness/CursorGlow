@@ -1,6 +1,6 @@
 -- CursorGlow Wacky Effects
 -- Made by Sharpedge_Gaming
--- v8.6 Midnight/Forever
+-- v8.8 Midnight/Forever
 --
 -- Wisp Pet, Satellites, Echo Ghosts, Mirror Mode, Lightning Flick,
 -- Comet Mode, Black Hole Idle and Idle Doodles.
@@ -43,7 +43,7 @@ local BOLT_SPAN         = 0.12  -- seconds of cursor path the bolt covers
 local BOLT_MAIN_SEGS    = BOLT_POINTS * BOLT_SUB
 local BOLT_BRANCHES     = 3
 local BOLT_MAX_SEGS     = BOLT_MAIN_SEGS + BOLT_BRANCHES * 2
-local BOLT_FLICKER      = 0.045
+local BOLT_BEND_TIME      = 0.16
 local DOODLE_DOT_STEP   = 0.012
 local DOODLE_PAUSE      = 0.6
 local SHAPE_LIST        = { "spiral", "heart", "infinity", "star", "flower" }
@@ -279,7 +279,7 @@ local wisp = { x = nil, y = nil, vx = 0, vy = 0, ang = 0, orbiting = false, trai
 local satAngle = 0
 
 -- Lightning
-local bolt = { intensity = 0, flickerAcc = BOLT_FLICKER, drawn = 0, jitter = {}, branch = {}, pts = {} }
+local bolt = { intensity = 0, bendPhase = BOLT_BEND_TIME, drawn = 0, jitter = {}, branch = {}, pts = {} }
 for i = 1, BOLT_MAIN_SEGS + 1 do bolt.jitter[i] = 0 end
 for b = 1, BOLT_BRANCHES do bolt.branch[b] = { idx = 2, ang = 0, ang2 = 0, len = 20 } end
 for i = 1, (BOLT_MAIN_SEGS + 1) * 2 do bolt.pts[i] = 0 end
@@ -304,7 +304,7 @@ local freeList, freeCount = {}, 0
 local createdCount = 0
 
 local function Acquire()
-    if liveCount >= maxParticles then return nil end
+    if liveCount >= maxParticles or (liveCount >= 100 and S.IsLowCPU()) then return nil end
     local pt
     if freeCount > 0 then
         pt = freeList[freeCount]
@@ -639,9 +639,7 @@ local function HideBolt()
     bolt.drawn = 0
 end
 
-local function RegenBoltJitter()
-    local j = bolt.jitter
-    for i = 1, #j do j[i] = random() * 2 - 1 end
+local function ChooseBoltBranches()
     for b = 1, BOLT_BRANCHES do
         local br = bolt.branch[b]
         br.idx = random(3, BOLT_MAIN_SEGS - 1)
@@ -682,10 +680,11 @@ local function UpdateBolt(p, dt, now, cr, cg, cb, opacity)
         return
     end
 
-    bolt.flickerAcc = bolt.flickerAcc + dt
-    if bolt.flickerAcc >= BOLT_FLICKER then
-        bolt.flickerAcc = 0
-        RegenBoltJitter()
+    -- Choose branches once per flick and gently bend the active bolt.
+    if bolt.drawn == 0 then ChooseBoltBranches() end
+    bolt.bendPhase = (bolt.bendPhase + dt / BOLT_BEND_TIME) % TWO_PI
+    for i=1,#bolt.jitter do
+        bolt.jitter[i]=sin(i*2.39+bolt.bendPhase)*.72
     end
 
     -- Build the jagged polyline from the recent cursor path
@@ -748,15 +747,15 @@ end
 -- 6. Comet Mode
 ---------------------------------------------------------------------------
 
-local function UpdateComet(p, x, y, moving, dt, cr, cg, cb, lowCPU)
+local function UpdateComet(p, x, y, oldX, oldY, moving, dt, cr, cg, cb, lowCPU)
     if not moving then
-        cometAcc = 0
         return
     end
     local mf = Clamp(fSpeed / 800, 0.25, 1.5)
     local rate = tonumber(p.cometRate) or 40
     if lowCPU then rate = rate * 0.5 end
-    cometAcc = cometAcc + dt * rate * mf
+    local amount = dt * rate * mf
+    cometAcc = cometAcc + amount
 
     if cometAcc < 1 then return end
     local r, g, b = EffectColor(p.cometMatchMain, p.cometColor, cr, cg, cb, 1, 0.6, 0.2)
@@ -768,8 +767,10 @@ local function UpdateComet(p, x, y, moving, dt, cr, cg, cb, lowCPU)
 
     while cometAcc >= 1 do
         cometAcc = cometAcc - 1
+        local t = 1 - cometAcc / amount
+        local sx,sy=oldX+(x-oldX)*t,oldY+(y-oldY)*t
         local pt = Spawn("comet",
-            x + (random() * 2 - 1) * 3, y + (random() * 2 - 1) * 3,
+            sx + (random() * 2 - 1) * 3, sy + (random() * 2 - 1) * 3,
             -velX * 0.12 + (random() * 2 - 1) * 50,
             -velY * 0.12 + 30 + random() * 70,
             life * (0.7 + 0.6 * random()), size * (0.7 + 0.6 * random()),
@@ -1053,6 +1054,11 @@ function CursorGlow:WackyUpdate(p, x, y, gx, gy, mainSize, moving, stillTime, dt
     local W, H = UIParent:GetWidth(), UIParent:GetHeight()
     local lowCPU = S.IsLowCPU and S.IsLowCPU() or false
 
+    -- Enforce the reduced budget on both manual and automatic transitions.
+    if lowCPU and maxParticles > 100 then
+        while liveCount > 100 do KillAt(liveCount) end
+    end
+
     -- Smoothed cursor velocity in UI units per second
     if lastX then
         local ix, iy = (x - lastX) / dt, (y - lastY) / dt
@@ -1061,13 +1067,14 @@ function CursorGlow:WackyUpdate(p, x, y, gx, gy, mainSize, moving, stillTime, dt
         velY = velY + (iy - velY) * a
         fSpeed = sqrt(velX * velX + velY * velY)
     end
+    local oldX,oldY=lastX or x,lastY or y
     lastX, lastY = x, y
     PushHistory(gx, gy, now)
 
     if p.ghostEnabled then UpdateGhosts(p, mainSize, stillTime, now, cr, cg, cb, opacity) end
     if p.mirrorEnabled then UpdateMirrors(p, gx, gy, mainSize, mainDrawn, cr, cg, cb, W, H) end
     if p.boltEnabled then UpdateBolt(p, dt, now, cr, cg, cb, opacity) end
-    if p.cometEnabled then UpdateComet(p, x, y, moving, dt, cr, cg, cb, lowCPU) end
+    if p.cometEnabled then UpdateComet(p, x, y, oldX, oldY, moving, dt, cr, cg, cb, lowCPU) end
     if p.holeEnabled then UpdateHole(p, x, y, moving, stillTime, dt, cr, cg, cb, lowCPU) end
     if p.doodleEnabled then UpdateDoodle(p, x, y, moving, stillTime, dt) end
     if p.satEnabled then UpdateSatellites(p, gx, gy, dt, cr, cg, cb, opacity) end

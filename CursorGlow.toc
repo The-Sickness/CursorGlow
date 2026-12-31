@@ -2,7 +2,7 @@
 ## Title: CursorGlow
 ## Notes: Makes it easy to keep track of where your cursor is located.
 ## Author: SharpeEdge-Gaming
-## Version: 8.6
+## Version: 9.0.0-Alpha3
 ## DefaultState: enabled
 ## IconTexture: 237545
 ## AddonCompartmentFunc: CursorGlow_OnAddonCompartmentClick
@@ -16,22 +16,22 @@
 
 
 #@no-lib-strip@
-libs\LibStub\LibStub.lua
-libs\CallbackHandler-1.0\CallbackHandler-1.0.xml
-libs\AceAddon-3.0\AceAddon-3.0.xml
-libs\AceDB-3.0\AceDB-3.0.xml
-libs\AceDBOptions-3.0\AceDBOptions-3.0.xml
-libs\AceEvent-3.0\AceEvent-3.0.xml
-libs\AceConsole-3.0\AceConsole-3.0.xml
-libs\AceGUI-3.0\AceGUI-3.0.xml
-libs\AceConfig-3.0\AceConfig-3.0.xml
-libs\AceConfigDialog-3.0\AceConfigDialog-3.0.lua
-libs\AceConfigRegistry-3.0\AceConfigRegistry-3.0.lua
-libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
-libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
-libs\AceLocale-3.0\AceLocale-3.0.lua
-libs\LibSharedMedia-3.0\lib.xml
-libs\AceGUI-3.0-SharedMediaWidgets\widget.xml
+Libs\LibStub\LibStub.lua
+Libs\CallbackHandler-1.0\CallbackHandler-1.0.xml
+Libs\AceAddon-3.0\AceAddon-3.0.xml
+Libs\AceDB-3.0\AceDB-3.0.xml
+Libs\AceDBOptions-3.0\AceDBOptions-3.0.xml
+Libs\AceEvent-3.0\AceEvent-3.0.xml
+Libs\AceConsole-3.0\AceConsole-3.0.xml
+Libs\AceGUI-3.0\AceGUI-3.0.xml
+Libs\AceConfig-3.0\AceConfig-3.0.xml
+Libs\AceConfigDialog-3.0\AceConfigDialog-3.0.lua
+Libs\AceConfigRegistry-3.0\AceConfigRegistry-3.0.lua
+Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
+Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
+Libs\AceLocale-3.0\AceLocale-3.0.lua
+Libs\LibSharedMedia-3.0\lib.xml
+Libs\AceGUI-3.0-SharedMediaWidgets\widget.xml
 #@end-no-lib-strip@
 
 Locale/enUS.lua
@@ -45,10 +45,13 @@ Locale/itIT.lua
 Locale/koKR.lua
 Locale/ukUA.lua
 Locale/ruRU.lua
+Locale/ptBR.lua
 
 CursorGlow.lua
+CursorGlow_Locale.lua
 CursorGlow_Wacky.lua
 CursorGlow_Engine.lua
+CursorGlow_Collections.lua
 CursorGlow_Cursor.lua
 CursorGlow_Celebrations.lua
 CursorGlow_Themes.lua

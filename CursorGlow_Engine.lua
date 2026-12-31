@@ -1,6 +1,6 @@
 -- CursorGlow Effects Engine
 -- Made by Sharpedge_Gaming
--- v8.6 Midnight/Forever
+-- v8.8 Midnight/Forever
 --
 -- Shared by the Celebrations, Themes and Games modules:
 --   * an overlay frame on UIParent that stays visible even when Combat Only mode
@@ -92,12 +92,11 @@ function E.P()
     return CursorGlow.db and CursorGlow.db.profile
 end
 
--- False when the user has the addon set to Disabled or the FPS fallback switched it off
+-- The main visibility decision includes combat mode and the settings preview.
 function E.Allowed()
     local p = E.P()
     if not p then return false end
-    if p.operationMode == "disabled" or CursorGlow._tempDisabled then return false end
-    return true
+    return CursorGlow.effectsActive == true and p.operationMode ~= "disabled" and not CursorGlow._tempDisabled
 end
 
 function E.LowCPU()
@@ -337,29 +336,88 @@ end
 -- so this file costs nothing while nothing is happening.
 ---------------------------------------------------------------------------
 
-local tickers = {}
-local running = false
+local tickers, interactive = {}, {}
+local running, elapsed = false, 0
+local active, index, updates = {}, {}, {}
 
 function E.AddTicker(fn)
     tickers[#tickers + 1] = fn
 end
 
+-- Ink input and Snake run at render speed even when decorations are throttled.
+function E.AddInteractiveTicker(fn)
+    interactive[#interactive + 1] = fn
+end
+
+-- A new click can restart an effect before its previous animation ends.
+-- Keep one entry per frame and remove completed entries by swapping the last.
+function E.Animate(f, update)
+    if not index[f] then
+        local n = #active + 1
+        index[f], active[n], updates[n] = n, f, update
+    end
+    f:Show()
+    if not running then E.Wake() end
+end
+
+local function Remove(i)
+    local n = #active
+    index[active[i]] = nil
+    if i ~= n then
+        active[i], updates[i] = active[n], updates[n]
+        index[active[i]] = i
+    end
+    active[n], updates[n] = nil, nil
+end
+
+local function Sleep()
+    running, elapsed = false, 0
+    overlay:SetScript("OnUpdate", nil)
+end
+
+function E.Suspend()
+    E.KillAll()
+    for i = #active, 1, -1 do
+        active[i]:Hide()
+        Remove(i)
+    end
+    -- Give stateful tickers a cleanup pass, including pending celebrations.
+    for i = 1, #tickers do tickers[i](0, GetTime()) end
+    if E.SuspendInk then E.SuspendInk() end
+    Sleep()
+    if E.SnakeRunning and E.SnakeRunning() then E.Wake() end
+end
+
 local function OnUpdate(_, dt)
-    if dt <= 0 then dt = 0.0001 end
-    if dt > 0.1 then dt = 0.1 end  -- after a loading screen or hitch
+    dt = min(max(dt, 0.0001), 0.1)
     local now = GetTime()
     local busy = false
+    for i = 1, #interactive do
+        if interactive[i](dt, now) then busy = true end
+    end
+    elapsed = elapsed + dt
+    local low = E.LowCPU()
+    -- Cap the interval at 50 ms so even short click effects animate.
+    if low and elapsed + 1e-7 < min(E.P().lowCPUUpdateInterval / 1000, 0.05) then return end
+    dt, elapsed = min(elapsed, 0.1), 0
+    local stats = CursorGlow.perf
+    if stats then
+        stats.effects = stats.effects + 1
+        stats.peak = max(stats.peak, #active + liveCount)
+    end
+    for i = #active, 1, -1 do
+        local f = active[i]
+        if f:IsShown() then updates[i](f, dt) end
+        if not f:IsShown() then Remove(i) end
+    end
     for i = 1, #tickers do
         if tickers[i](dt, now) then busy = true end
     end
-    if liveCount > 0 then
-        UpdateParticles(dt)
-        busy = true
+    if low then
+        while liveCount > LOW_CPU_CAP do KillAt(liveCount, false) end
     end
-    if not busy then
-        running = false
-        overlay:SetScript("OnUpdate", nil)
-    end
+    if liveCount > 0 then UpdateParticles(dt) end
+    if not busy and liveCount == 0 and #active == 0 then Sleep() end
 end
 
 function E.Wake()
@@ -367,6 +425,28 @@ function E.Wake()
     running = true
     overlay:SetScript("OnUpdate", OnUpdate)
 end
+
+-- Session-only counters. No profiling CVars or persistent timers.
+function E.PerfReport()
+    local s = CursorGlow.perf
+    if not s then return "Diagnostics off. Use /cgperf on to start counting." end
+    local duration = max(GetTime() - s.start, 0.01)
+    return ("%.1fs | Glow %.1f/s | Effects %.1f/s | Click, sparkle and engine particles %d (peak %d) | Settings refreshes %d | Effects loop %s"):format(
+        duration, s.glow / duration, s.effects / duration, #active + liveCount,
+        s.peak, s.refresh, running and "running" or "asleep")
+end
+
+function E.Diagnostics(command)
+    command = strtrim((command or ""):lower())
+    if command == "on" or command == "reset" then
+        CursorGlow.perf = { start = GetTime(), glow = 0, effects = 0, peak = 0, refresh = 0 }
+    elseif command == "off" then
+        CursorGlow.perf = nil
+    end
+    CursorGlow:Print(E.PerfReport())
+end
+
+E.OnInit(function(self) self:RegisterChatCommand("cgperf", E.Diagnostics) end)
 
 ---------------------------------------------------------------------------
 -- Override arbitration

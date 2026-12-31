@@ -1,6 +1,6 @@
 -- CursorGlow Games
 -- Made by Sharpedge_Gaming
--- v8.6 Midnight/Forever
+-- v8.8 Midnight/Forever
 --
 -- Ink Mode: hold a modifier key and your cursor draws on the screen.
 -- Snake: /cgsnake turns your glow into a snake that chases your cursor.
@@ -73,6 +73,11 @@ function CursorGlow:ClearInk()
     ink.lastX = nil
 end
 
+function E.SuspendInk()
+    ink.penOn = false
+    CursorGlow:ClearInk()
+end
+
 local function ModifierHeld(p)
     local m = p.inkModifier
     if m == "ALT" then return IsAltKeyDown() end
@@ -116,10 +121,10 @@ local function AddSegment(p, x1, y1, x2, y2, now)
     s.alpha = 1
 end
 
-E.AddTicker(function(dt, now)
+E.AddInteractiveTicker(function(dt, now)
     local p = E.P()
     if not p then return false end
-    if not p.inkEnabled then
+    if not p.inkEnabled or not E.Allowed() then
         if ink.count > 0 then CursorGlow:ClearInk() end
         ink.penOn = false
         return false
@@ -148,7 +153,7 @@ E.AddTicker(function(dt, now)
     -- Fade out old strokes. A fade time of 0 keeps them until /cgink clear.
     local fade = tonumber(p.inkFade) or 4
     local any = false
-    if ink.count > 0 then
+    if ink.count > 0 and fade > 0 then
         for i = 1, #ink.segs do
             local s = ink.segs[i]
             if s.alpha >= 0 then
@@ -311,6 +316,8 @@ local function EndSnake(message)
     bigText:Show()
 end
 
+function E.SnakeRunning() return snake.state ~= "idle" end
+
 function CursorGlow:StopSnake()
     if snake.state == "idle" then return end
     snake.state = "idle"
@@ -429,7 +436,7 @@ local function DrawSnake(now)
     E.Place(foodGlow, snake.foodX, snake.foodY, 60 * pulse, 60 * pulse, fr, fg, fb, 0.6)
 end
 
-E.AddTicker(function(dt, now)
+E.AddInteractiveTicker(function(dt, now)
     local st = snake.state
     if st == "idle" then return false end
 
